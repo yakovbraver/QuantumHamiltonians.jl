@@ -275,7 +275,7 @@ end
         nsaves = 2
         G = kind == :xspace ? [g;;] : g # work-around for interface difference 
 
-        solvers = kind == :xspace ? (ETDRK4, :strang2, :yoshida4) : (ETDRK4,)
+        solvers = kind == :xspace ? (ETDRK4, :strang2, :_strang2, :yoshida4) : (ETDRK4,)
         for solver in solvers
             sol = propagate(qh, ψ₀, G; T_max, dt, itime=false, nsaves, solver)
 
