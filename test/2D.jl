@@ -406,6 +406,7 @@ end
     end
 end
 
+# TODO add an additional run of dynamics for with symmetrize_pA=true (can even use the same stationary state)
 @testset "1-component GPE dynamics (x-space, cis basis, w/ and w/o vector potential, split-step and exponential)" begin
     """
     For each state, detect the vortex and claculates its (r, ϕ) coordinates. `ψs` is a vector of flattened state vectors at each time point.
@@ -501,7 +502,7 @@ end
                 rϕ_atol = 1e-2
             end
 
-            sol = propagate(xh, ψ_ofc, g, [𝛬ˣ, 𝛬ʸ]; T_max, dt, nsaves, solver); # can always pass gauge phases -- will be ignored if not needed 5.769814287119433e-7
+            sol = propagate(xh, ψ_ofc, g, [𝛬ˣ, 𝛬ʸ]; T_max, dt, nsaves, solver); # can always pass gauge phases -- will be ignored if not needed
 
             E₀ = get_EμN(xh, sol.u[1], [g;;])[1]
             ΔE = map(sol.u) do u

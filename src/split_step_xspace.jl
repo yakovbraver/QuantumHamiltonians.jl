@@ -310,7 +310,7 @@ function strang2_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid,
 
     # The first term of the sequence is cis(-ℎ𝑁/2) = cis(-ℎ(𝑈 + 𝑔|𝜓|²)/2), then goes cis(-𝛬ˣ). One could combine them into a single exponential.
     # However, we find a ~20% overall speed-up by pre-computing the exponential cis(-𝛬ˣ - ℎ𝑈/2), and keeping cis(-ℎ𝑔|𝜓|²/2) separately in the main loop.
-    # This way the argument of the latter `cis` is usually less than π/4, resulting in a ~1.5x faster evaluation of `cis`.
+    # This way the argument of the latter `cis` is usually less than π/4, resulting in a ~1.5x faster evaluation of `cis`; (otherwise cis is slows because usually |𝛬ˣ| > π/4)
     # Thus, we precompute the terms `cis_Λˣ_U` = cis(𝛬ˣ - ℎ𝑈/2) and `cis_Λˣ⁺_U` = cis(-𝛬ˣ - ℎ𝑈/2).
     # If not saving during the present step, then cis(-ℎ(𝑈 + 𝑔|𝜓|²)/2)cis(-𝛬ˣ) can be combined with cis(-ℎ(𝑈 + 𝑔|𝜓|²)/2)cis(+𝛬ˣ) yielding cis(-ℎ(𝑈 + 𝑔|𝜓|²)). Again we find that having cis(-ℎ𝑈) precomputed is faster
     _𝛬 = replace(𝛬, zero => Returns(zero(R))) # replace so that _𝛬 can be safely called with two arguments
@@ -339,13 +339,8 @@ function strang2_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid,
     gdt_2 = -g[1] * dt / 2
     gdt = -g[1] * dt
 
-    if Λˣ_U_bothzero
-        @. u *= cis(gdt_2 * abs2(u))
-    else
-        @. u *= cis(gdt_2 * abs2(u)) * cis_Λˣ⁺_U
-    end
-
     ShowProgress && (progress = ProgressMeter.Progress(n_t-1))
+    apply_exp_aN!(u, gdt_2, cis_Λˣ⁺_U, Λˣ_U_bothzero)
     for it in 2:n_t
         apply_exp_p²!(u_grid, uₚ, uₚ_grid, exp_pˣ², plan_forward_x, plan_backward_x)
         @. u *= cis_Λˣ_Λʸ
@@ -353,26 +348,14 @@ function strang2_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid,
         @. u *= conj(cis_Λˣ_Λʸ) # compiler optimises `conj` to no extra cost
         apply_exp_p²!(u_grid, uₚ, uₚ_grid, exp_pˣ², plan_forward_x, plan_backward_x)
         if it == save_indices[nsave]
-            if Λˣ_U_bothzero
-                @. u *= cis(gdt_2 * abs2(u))
-            else
-                @. u *= cis(gdt_2 * abs2(u)) * cis_Λˣ_U
-            end
+            apply_exp_aN!(u, gdt_2, cis_Λˣ_U, Λˣ_U_bothzero)
             copy!(us[nsave], u)
             nsave += 1
             if it < n_t
-                if Λˣ_U_bothzero
-                    @. u *= cis(gdt_2 * abs2(u))
-                else
-                    @. u *= cis(gdt_2 * abs2(u)) * cis_Λˣ⁺_U
-                end
+                apply_exp_aN!(u, gdt_2, cis_Λˣ⁺_U, Λˣ_U_bothzero)
             end
         else
-            if U_iszero
-                @. u *= cis(gdt * abs2(u))
-            else
-                @. u *= cis(gdt * abs2(u)) * cis_U
-            end
+            apply_exp_aN!(u, gdt, cis_U, U_iszero)
         end
         ShowProgress && ProgressMeter.next!(progress)
     end
@@ -414,27 +397,27 @@ function yoshida4_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid
     exp_b₂L = exp_bL(b2)
 
     _𝛬 = replace(𝛬, zero => Returns(zero(R))) # replace so that _𝛬 can be safely called with two arguments
-    Λˣ_iszero = 𝛬[1] == zero
-    cis_Λˣ = Vector{Complex{R}}(undef, (Λˣ_iszero ? 0 : xh.B))
-    if !Λˣ_iszero
-        cis_𝛬ˣ(x, y) = cis(_𝛬[1](x, y) / xh.δ)
-        sample!(cis_Λˣ, cis_𝛬ˣ, xh.ft.xs)
+    U_iszero = isnothing(xh.𝑈[1, 1]) && iszero(xh.Γ[1])
+    Λˣ_U_bothzero = 𝛬[1] == zero && U_iszero
+    cis_Λˣ_a₁U = Vector{Complex{R}}(undef, (Λˣ_U_bothzero ? 0 : xh.B))
+    cis_Λˣ⁺_a₁U = similar(cis_Λˣ_a₁U)
+    if !Λˣ_U_bothzero
+        cis_𝛬ˣ_𝑎₁𝑈(x, y) = cis(_𝛬[1](x, y) / xh.δ + a1 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
+        sample!(cis_Λˣ_a₁U, cis_𝛬ˣ_𝑎₁𝑈, xh.ft.xs)
+        cis_𝛬ˣ⁺_𝑎₁𝑈(x, y) = cis(-_𝛬[1](x, y) / xh.δ + a1 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
+        sample!(cis_Λˣ⁺_a₁U, cis_𝛬ˣ⁺_𝑎₁𝑈, xh.ft.xs)
     end
     cis_Λˣ_Λʸ = Vector{Complex{R}}(undef, xh.B) # at least one of 𝛬ˣ, 𝛬ʸ is not zero, so this is always needed.
     cis_𝛬ˣ_𝛬ʸ(x, y) = cis((_𝛬[1](x, y) - _𝛬[2](x, y)) / xh.δ)
     sample!(cis_Λˣ_Λʸ, cis_𝛬ˣ_𝛬ʸ, xh.ft.xs)
 
-    U_iszero = isnothing(xh.𝑈[1, 1]) && iszero(xh.Γ[1])
-    cis_a₁U = Vector{Complex{R}}(undef, (U_iszero ? 0 : xh.B))
-    cis_a₂U = similar(cis_a₁U)
-    cis_2a₁U = similar(cis_a₁U)
+    cis_a₂U = Vector{Complex{R}}(undef, (U_iszero ? 0 : xh.B))
+    cis_2a₁U = similar(cis_a₂U)
     if !U_iszero
-        cis_a₁𝑈(x, y) = cis(a1 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
-        sample!(cis_a₁U, cis_a₁𝑈, xh.ft.xs)
-        cis_a₂𝑈(x, y) = cis(a2 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
-        sample!(cis_a₂U, cis_a₂𝑈, xh.ft.xs)
-        cis_2a₁𝑈(x, y) = cis(2a1 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
-        sample!(cis_2a₁U, cis_2a₁𝑈, xh.ft.xs)
+        cis_𝑎₂𝑈(x, y) = cis(a2 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
+        sample!(cis_a₂U, cis_𝑎₂𝑈, xh.ft.xs)
+        cis_2𝑎₁𝑈(x, y) = cis(2a1 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
+        sample!(cis_2a₁U, cis_2𝑎₁𝑈, xh.ft.xs)
     end
 
     function apply_exp_bL!(exp_bL)
@@ -461,40 +444,37 @@ function yoshida4_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid
     ga₂ = g[1] * a2
     g2a₁ = 2ga₁
 
-    function apply_exp_aN!(ga, cis_aU)
-        if U_iszero
-            @. u *= cis(ga * abs2(u))
-        else
-            @. u *= cis(ga * abs2(u)) * cis_aU
-        end
-        return
-    end
-
     ShowProgress && (progress = ProgressMeter.Progress(n_t-1))
-    apply_exp_aN!(ga₁, cis_a₁U)
-    !Λˣ_iszero && (@. u *= conj(cis_Λˣ))
+    apply_exp_aN!(u, ga₁, cis_Λˣ⁺_a₁U, Λˣ_U_bothzero)
     for it in 2:n_t
         apply_exp_bL!(exp_b₁L)
-        apply_exp_aN!(ga₂, cis_a₂U)
+        apply_exp_aN!(u, ga₂, cis_a₂U, U_iszero)
         apply_exp_bL!(exp_b₂L)
-        apply_exp_aN!(ga₂, cis_a₂U)
+        apply_exp_aN!(u, ga₂, cis_a₂U, U_iszero)
         apply_exp_bL!(exp_b₁L)
-
         if it == save_indices[nsave]
-            !Λˣ_iszero && (@. u *= cis_Λˣ)
-            apply_exp_aN!(ga₁, cis_a₁U)
+            apply_exp_aN!(u, ga₁, cis_Λˣ_a₁U, Λˣ_U_bothzero)
             copy!(us[nsave], u)
             nsave += 1
             if it < n_t
-                apply_exp_aN!(ga₁, cis_a₁U)
-                !Λˣ_iszero && (@. u *= conj(cis_Λˣ))
+                apply_exp_aN!(u, ga₁, cis_Λˣ⁺_a₁U, Λˣ_U_bothzero)
             end
         else
-            apply_exp_aN!(g2a₁, cis_2a₁U)
+            apply_exp_aN!(u, g2a₁, cis_2a₁U, U_iszero)
         end
         ShowProgress && ProgressMeter.next!(progress)
     end
     return GPESolution(ts[save_indices], us)
+end
+
+"Helper function for `strang2_nonzeroA!` and `yoshida4_nonzeroA!`."
+function apply_exp_aN!(u, gdt, cis_Λˣ_U, condition)
+    if condition
+        @. u *= cis(gdt * abs2(u))
+    else
+        @. u *= cis(gdt * abs2(u)) * cis_Λˣ_U
+    end
+    return
 end
 
 """

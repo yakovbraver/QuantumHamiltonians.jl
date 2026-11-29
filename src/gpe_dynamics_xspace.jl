@@ -19,18 +19,18 @@ Propagate the time-dependent Schrödinger or Gross-Pitaevskii (with nonlinearity
     3. An x-space flattened vector, such as one obtained during diagonalisation. This is the format using throughout the solving; inputs of types 1 and 2 are converted to this type.
 Set `itime=true` for imaginary time propagation.
 Two solving methods are supported:
-    1. Split-step method:
-        * imaginary time: 1st order Lie, split as exp(ℎ𝑁)exp(ℎ𝐿) with 𝑁 = 𝑟(𝑈 + 𝑔|𝜓|²𝜓) and 𝐿 = 𝑟(𝐩 - 𝐀)².
-          `:lie` (recommended) uses the value of |𝜓|² frozen at each substep when applying exp(ℎ𝑁)
-          `:_lie` uses the exact solution of 𝜕ₜ𝜓 = 𝐿𝜓 as in https://doi.org/10.1137/S1064827503422956.
-        * real time: 2st order Strang or 4th order Ysohida:
+    1. Split-step method (below, 𝐿 = 𝑟(𝐩 - 𝐀)² and 𝑁 = 𝑟(𝑈 + 𝑔|𝜓|²𝜓), with 𝑟 = -1 for imaginary time and 𝑟 = -i for real time; ℎ is the time step):
+        * imaginary time: 1st order Lie, split as exp(ℎ𝑁)exp(ℎ𝐿).
+          `:lie` (recommended) uses the value of |𝜓|² frozen at each substep when applying exp(ℎ𝑁).
+          `:_lie` uses the exact solution of 𝜕ₜ𝜓 = 𝑁𝜓 as in https://doi.org/10.1137/S1064827503422956.
+        * real time: 2nd order Strang or 4th order Yoshida:
           `:strang2`  splits in the order 𝑁/2|𝐿|𝑁/2
           `:_strang2` splits in the order 𝐿/2|𝑁|𝐿/2 -- slightly slower than `:strang2` for large `nsaves`, but ~2x smaller energy drift
           `:yoshida4` splits in the order 𝑎₁𝐿|𝑏₁𝑁|𝑎₂𝐿|𝑏₂𝑁|𝑎₂𝐿|𝑏₁𝑁|𝑎₁𝐿
        If a vector potential is present, then pass the matrix `𝛬` of gauge-phase functions satisfying 𝜕ⁱ𝛬ⁱ = 𝐴ⁱ.
        Passing `showprogress=Val(true)` will show the progress bar during propagation.
-       For the split-step method, the value of `xh.symmetrize_pA` does not matter.
-       The returned `sol` object is a simple struct containing saved time moments in `sol.t` and saved flattened states in `sol.u`.
+       For the split-step methods, the value of `xh.symmetrize_pA` does not matter.
+       The returned object `sol` is a simple struct containing saved time moments in `sol.t` and saved flattened states in `sol.u`.
     2. Exponential integration. In this case, `solver` is a DifferentialEquations.jl Semilinear Split ODE Solvers from https://docs.sciml.ai/DiffEqDocs/stable/solvers/split_ode_solve/, with Krylov necessarily enabled.
        Returns a DifferentialEquations.jl solution object.
 For imaginary-time GPE, the default is `LawsonEuler(;krylov=true, m=5)`, which is first order (and hence fast), but is sufficient when the time step is small.
