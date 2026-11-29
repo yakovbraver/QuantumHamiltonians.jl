@@ -13,9 +13,10 @@ Return a solution object `sol` with the intermediate solutions stored in `sol.u`
 Intermediate solutions are saved `nsaves` times in addition to intial and final.
 The less you save the faster it goes (and the smaller the energy drift) because not saving allows for combining the exponents between successive steps.
 For nonzero vector potential, `:strang2` and `:yoshida4` require passing a matrix `𝛬` of analytic functions satisfying `𝜕ⁱ𝛬ⁱ = 𝐴ⁱ`, stored in the same shape as `xh.A`.
+Passing `showprogress=Val(true)` will show the progress bar during propagation. Passing `Val(false)` optimises that away completely (we could use `Progress(n; enabled=false)`, but then `next!` is not a no-op).
 """
 function split_step!(xh::XSpaceHamiltonian{R}, u::AbstractVector{T}, g::AbstractMatrix{R}, 𝛬::AbstractMatrix{<:Function}=fill(zero, size(xh.A));
-                     T_max::R, dt::R, itime::Bool=false, nsaves::Integer=0, solver::Symbol) where {R, T}
+                     T_max::R, dt::R, itime::Bool=false, nsaves::Integer=0, solver::Symbol, showprogress::Val) where {R, T}
     # prepare time moments
     ts = zero(R):dt:T_max
     n_t = length(ts)
@@ -37,19 +38,19 @@ function split_step!(xh::XSpaceHamiltonian{R}, u::AbstractVector{T}, g::Abstract
 
     if any(!isempty, xh.A) # if at least one projection of 𝐀 is nonzero
         if itime
-            return lie1_itime_nonzeroA!(xh, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬, ts, save_indices, dt)
+            return lie1_itime_nonzeroA!(xh, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬, ts, save_indices, dt, showprogress)
         elseif solver == :strang2
-            return strang2_nonzeroA!(xh, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬, ts, save_indices, dt)
+            return strang2_nonzeroA!(xh, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬, ts, save_indices, dt, showprogress)
         else
-            return yoshida4_nonzeroA!(xh, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬, ts, save_indices, dt)
+            return yoshida4_nonzeroA!(xh, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬, ts, save_indices, dt, showprogress)
         end
     else # 𝐀 = 0
         if itime
-            return lie1_itime!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, solver)
+            return lie1_itime!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, solver, showprogress)
         elseif solver in (:strang2, :_strang2)
-            return strang2!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, solver)
+            return strang2!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, solver, showprogress)
         else
-            return yoshida4!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt)
+            return yoshida4!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, showprogress)
         end 
     end    
 end
@@ -61,12 +62,13 @@ For `solver=:lie1` (recommended), exp(ℎ𝑁) is the solution of 𝜕ₜ = -(�
 For `solver=:_lie1`, exp(ℎ𝑁) means using the exact solution (with |𝜓|² variable), which is 𝜓(ℎ) = 𝜓ₒexp(-𝑈ℎ) / √(1 + 𝑔|𝜓₀|²(1 - exp(-2𝑈ℎ))/𝑈); See https://doi.org/10.1137/S1064827503422956.
 In our tests, 1st order splitting is more accurate than 2nd (or 4th), and `:lie1` always wins over `:_lie1`. Tested by comparing with Newton-Raphson results converged to machine precision.
 """
-function lie1_itime!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, solver)
+function lie1_itime!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, solver, ::Val{ShowProgress}) where {ShowProgress}
     n_t = length(ts)
     nsave = 2
 
     exp_L = @. exp(-dt*xh.∇²)
 
+    ShowProgress && (progress = ProgressMeter.Progress(n_t-1))
     if solver == :lie1 # splitting with frozen |𝜓|²
         for it in 2:n_t
             apply_exp_p²!(u_grid, uₚ, uₚ_grid, xh.ft, exp_L)
@@ -76,6 +78,7 @@ function lie1_itime!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt
                 copy!(us[nsave], u)
                 nsave += 1
             end
+            ShowProgress && ProgressMeter.next!(progress)
         end
     else # splitting with variable |𝜓|²
         # pre-compute exp(-𝑈ℎ) and 𝑔(1 - exp(-2𝑈ℎ))/𝑈)
@@ -91,6 +94,7 @@ function lie1_itime!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt
                 copy!(us[nsave], u)
                 nsave += 1
             end
+            ShowProgress && ProgressMeter.next!(progress)
         end
     end
     return GPESolution(ts[save_indices], us)
@@ -101,7 +105,7 @@ Propagate `u` in imaginary time using 1st order Lie splitting exp(ℎ𝑁)exp(�
 Used when vector potential 𝐀 is present.
 In our tests, 1st order splitting is more accurate than 2nd. Tested by comparing with Newton-Raphson results converged to machine precision.
 """
-function lie1_itime_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬::AbstractMatrix{Function}, ts, save_indices, dt) where R
+function lie1_itime_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬::AbstractMatrix{Function}, ts, save_indices, dt, ::Val{ShowProgress}) where {R, ShowProgress}
     # plans for 1D transforms of 2D data
     plan_forward_x = FFTW.plan_fft(u_grid, 1)
     plan_backward_x = FFTW.plan_ifft(u_grid, 1)
@@ -137,6 +141,7 @@ function lie1_itime_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_gr
     nsave = 2
     b = -dt * g[1]
 
+    ShowProgress && (progress = ProgressMeter.Progress(n_t-1))
     for it in 2:n_t
         if Λˣ_U_bothzero
             @. u *= exp(b * abs2(u))
@@ -154,6 +159,7 @@ function lie1_itime_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_gr
             copy!(us[nsave], u)
             nsave += 1
         end
+        ShowProgress && ProgressMeter.next!(progress)
     end
     return GPESolution(ts[save_indices], us)
 end
@@ -161,10 +167,10 @@ end
 """
 Propagate `u` using 2nd order Strang splitting. Save intermediate solutions to `us` and return a `GPESolution` object.
 For `solver=:strang2`, applies exp(ℎ𝑁/2)exp(ℎ𝐿)exp(ℎ𝑁/2), combining adjacent 𝑁-exponents when not saving during the present step.
-For `solver=:_strang2`, applies the splitting in the order 𝐿/2-𝑁-𝐿/2. Compared to 𝑁/2-𝐿-𝑁/2, the steps during which saving is done are slower for larger `M`: ~2.75x for `M=128` (in 2D), although almost no difference for `M=64` (in 2D).
+For `solver=:_strang2`, applies the splitting in the order 𝐿/2|𝑁|𝐿/2. Compared to 𝑁/2|𝐿|𝑁/2, the steps during which saving is done are slower for larger `M`: ~2.75x for `M=128` (in 2D), although almost no difference for `M=64` (in 2D).
 One the other hand, this scheme gives a ~2x smaller energy drift, although it might not matter because the drift is normally not appreciable anyway (on the order of 1e-7).
 """
-function strang2!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, solver)
+function strang2!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, solver, ::Val{ShowProgress}) where {ShowProgress}
     n_t = length(ts)
     nsave = 2
 
@@ -173,6 +179,7 @@ function strang2!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, s
     !isempty(xh.U[1]) && (Udt = @. -dt * xh.U[1])
     gdt = g[1] * -dt
 
+    ShowProgress && (progress = ProgressMeter.Progress(n_t-1))
     if solver == :strang2 # then do 𝑁/2-𝐿-𝑁/2
         !isempty(xh.U[1]) && (Udt_2 = @. -dt/2 * xh.U[1])
         gdt_2 = g[1] * -dt/2
@@ -207,6 +214,7 @@ function strang2!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, s
                     @. u *= cis(gdt * abs2(u) + Udt)
                 end
             end
+            ShowProgress && ProgressMeter.next!(progress)
         end
     else
         exp_L_2 = @. cis(-dt*xh.∇²/2)
@@ -229,6 +237,7 @@ function strang2!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, s
             else # if don't need to save during this step, then apply exp(ℎ𝑁)
                 apply_exp_p²!(u_grid, uₚ, uₚ_grid, xh.ft, exp_L)
             end
+            ShowProgress && ProgressMeter.next!(progress)
         end
     end
     return GPESolution(ts[save_indices], us)
@@ -238,7 +247,7 @@ end
 Propagate `u` using 4th order Yoshida splitting. Save intermediate solutions to `us` and return a `GPESolution` object.
 Applies exp(ℎ𝑎₁𝐿) exp(ℎ𝑏₁𝑁)exp(ℎ𝑎₂𝐿) exp(ℎ𝑏₂𝑁)exp(ℎ𝑎₂𝐿) exp(ℎ𝑏₁𝑁)exp(ℎ𝑎₁𝐿) but combines adjacent 𝐿-exponents in real-time propagation and not saving during the present step.
 """
-function yoshida4!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt)
+function yoshida4!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt, ::Val{ShowProgress}) where {ShowProgress}
     n_t = length(ts)
     nsave = 2
 
@@ -251,6 +260,7 @@ function yoshida4!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt)
     exp_a₂L = @. cis(a2 * xh.∇²)
     exp_2a₁L = @. cis(2a1 * xh.∇²)
 
+    ShowProgress && (progress = ProgressMeter.Progress(n_t-1))
     apply_exp_p²!(u_grid, uₚ, uₚ_grid, xh.ft, exp_a₁L)
     for it in 2:n_t
         @. u *= cis(b1 * (xh.U[1] + g[1] * abs2(u)))
@@ -270,6 +280,7 @@ function yoshida4!(xh, u, u_grid, uₚ, uₚ_grid, us, g, ts, save_indices, dt)
         else # if don't need to save during this step, then apply exp(2𝑎₁ℎ𝐿)
             apply_exp_p²!(u_grid, uₚ, uₚ_grid, xh.ft, exp_2a₁L)
         end
+        ShowProgress && ProgressMeter.next!(progress)
     end
     return GPESolution(ts[save_indices], us)
 end
@@ -287,7 +298,7 @@ Save intermediate solutions to `us` and return a `GPESolution` object.
 If 𝑈 is zero and the gauge is such that either 𝐴ˣ or 𝐴ʸ is zero (e.g. Landau gauge), it is better to choose 𝐴ˣ = 0 (computation will run slightly faster since multiplication by exp(±i𝛬ˣ - 𝑟ℎ𝑈/2) will be omitted).
 If decay Γ nonzero, then the norm decays during the steps, and we get the lie-vs-_lie situation as in imaginary-time propagation. We use the freezing approach, but solving with decay has not been tested.
 """
-function strang2_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬::AbstractMatrix{Function}, ts, save_indices, dt) where R
+function strang2_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬::AbstractMatrix{Function}, ts, save_indices, dt, ::Val{ShowProgress}) where {R, ShowProgress}
     # plans for 1D transforms of 2D data
     plan_forward_x = FFTW.plan_fft(u_grid, 1)
     plan_backward_x = FFTW.plan_ifft(u_grid, 1)
@@ -333,7 +344,8 @@ function strang2_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid,
     else
         @. u *= cis(gdt_2 * abs2(u)) * cis_Λˣ⁺_U
     end
-    
+
+    ShowProgress && (progress = ProgressMeter.Progress(n_t-1))
     for it in 2:n_t
         apply_exp_p²!(u_grid, uₚ, uₚ_grid, exp_pˣ², plan_forward_x, plan_backward_x)
         @. u *= cis_Λˣ_Λʸ
@@ -362,38 +374,44 @@ function strang2_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid,
                 @. u *= cis(gdt * abs2(u)) * cis_U
             end
         end
+        ShowProgress && ProgressMeter.next!(progress)
     end
     return GPESolution(ts[save_indices], us)
 end
 
 """
-Propagate `u` in real time using 4th order Yoshida splitting for nonzero vector potential.
-Each kinetic exponent is additionally fourth-order split into its x and y magnetic
-components. Save intermediate solutions to `us` and return a `GPESolution` object.
+Propagate `u` in real time using 4th order Yoshida splitting
+    exp(ℎ𝑎₁𝑁) exp(ℎ𝑏₁𝐿)exp(ℎ𝑎₂𝑁) exp(ℎ𝑏₂𝐿)exp(ℎ𝑎₂𝑁) exp(ℎ𝑏₁𝐿)exp(ℎ𝑎₁𝑁)
+for nonzero vector potential.
+Each kinetic exponent exp(ℎ𝑏𝐿) = exp(-iℎ𝑏(𝐩 - 𝐀)²) is additionally fourth-order split into its 𝑥 and 𝑦 components.
+Save intermediate solutions to `us` and return a `GPESolution` object.
 """
-function yoshida4_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬::AbstractMatrix{Function}, ts, save_indices, dt) where R
+function yoshida4_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid, us, g, 𝛬::AbstractMatrix{Function}, ts, save_indices, dt, ::Val{ShowProgress}) where {R, ShowProgress}
     # plans for 1D transforms of 2D data
     plan_forward_x = FFTW.plan_fft(u_grid, 1)
     plan_backward_x = FFTW.plan_ifft(u_grid, 1)
     plan_forward_y = FFTW.plan_fft(u_grid, 2)
     plan_backward_y = FFTW.plan_ifft(u_grid, 2)
 
-    # outer Yoshida coefficients, including the minuses from the exponents
+    # Outer Yoshida coefficients, including the minuses from the exponents.
+    # The `a` coefficients belong to the local nonlinear+potential exponent exp(ℎ𝑎𝑁),
+    # and the `b` coefficients to the linear kinetic exponent exp(ℎ𝑏𝐿).
     c = 1/(2-2^(1/3))
     a1 = -c/2 * dt;  a2 = -(1-c)/2 * dt
     b1 = -c   * dt;  b2 = -(1-2c)  * dt
 
-    # Each exp(aL) is fourth-order split into the x and y magnetic kinetic terms.
-    function exp_aL(a)
-        exp_pˣ²₁ = @. cis(a * c/2 * xh.∇[1]^2)
-        exp_pˣ²₂ = @. cis(a * (1-c)/2 * xh.∇[1]^2)
-        exp_pʸ²₁ = @. cis(a * c * xh.∇[2]^2)
-        exp_pʸ²₂ = @. cis(a * (1-2c) * xh.∇[2]^2)
+    # Return a tuple of the four exponents resulting from the 4th order splitting of
+    #   exp(ℎ𝑏𝐿) = exp(-iℎ𝑏(𝐩 - 𝐀)²) ≈ exp(ℎ𝑏𝛼₁𝐾ʸ) exp(ℎ𝑏𝛽₁𝐾ʸ)exp(ℎ𝑏𝛼₂𝐾ʸ) exp(ℎ𝑏𝛽₂ʸ)exp(ℎ𝑏𝛼₂𝐾ʸ) exp(ℎ𝑏𝛽ʸ)exp(ℎ𝑏𝛼₁𝐾ʸ)
+    # where 𝐾ⁱ = -i(𝑝ⁱ - 𝐴ⁱ)².
+    function exp_bL(b)
+        exp_pˣ²₁ = @. cis(b * c/2 * xh.∇[1]^2)
+        exp_pˣ²₂ = @. cis(b * (1-c)/2 * xh.∇[1]^2)
+        exp_pʸ²₁ = @. cis(b * c * xh.∇[2]^2)
+        exp_pʸ²₂ = @. cis(b * (1-2c) * xh.∇[2]^2)
         return exp_pˣ²₁, exp_pˣ²₂, exp_pʸ²₁, exp_pʸ²₂
     end
-    exp_a₁L = exp_aL(a1)
-    exp_a₂L = exp_aL(a2)
-    exp_2a₁L = exp_aL(2a1)
+    exp_b₁L = exp_bL(b1)
+    exp_b₂L = exp_bL(b2)
 
     _𝛬 = replace(𝛬, zero => Returns(zero(R))) # replace so that _𝛬 can be safely called with two arguments
     Λˣ_iszero = 𝛬[1] == zero
@@ -407,17 +425,20 @@ function yoshida4_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid
     sample!(cis_Λˣ_Λʸ, cis_𝛬ˣ_𝛬ʸ, xh.ft.xs)
 
     U_iszero = isnothing(xh.𝑈[1, 1]) && iszero(xh.Γ[1])
-    cis_b₁U = Vector{Complex{R}}(undef, (U_iszero ? 0 : xh.B))
-    cis_b₂U = similar(cis_b₁U)
+    cis_a₁U = Vector{Complex{R}}(undef, (U_iszero ? 0 : xh.B))
+    cis_a₂U = similar(cis_a₁U)
+    cis_2a₁U = similar(cis_a₁U)
     if !U_iszero
-        cis_b₁𝑈(x, y) = cis(b1 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
-        sample!(cis_b₁U, cis_b₁𝑈, xh.ft.xs)
-        cis_b₂𝑈(x, y) = cis(b2 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
-        sample!(cis_b₂U, cis_b₂𝑈, xh.ft.xs)
+        cis_a₁𝑈(x, y) = cis(a1 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
+        sample!(cis_a₁U, cis_a₁𝑈, xh.ft.xs)
+        cis_a₂𝑈(x, y) = cis(a2 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
+        sample!(cis_a₂U, cis_a₂𝑈, xh.ft.xs)
+        cis_2a₁𝑈(x, y) = cis(2a1 * (xh.𝑈[1, 1](x, y) - im*xh.Γ[1]/2))
+        sample!(cis_2a₁U, cis_2a₁𝑈, xh.ft.xs)
     end
 
-    function apply_exp_aL!(exp_L)
-        exp_pˣ²₁, exp_pˣ²₂, exp_pʸ²₁, exp_pʸ²₂ = exp_L
+    function apply_exp_bL!(exp_bL)
+        exp_pˣ²₁, exp_pˣ²₂, exp_pʸ²₁, exp_pʸ²₂ = exp_bL
         apply_exp_p²!(u_grid, uₚ, uₚ_grid, exp_pˣ²₁, plan_forward_x, plan_backward_x)
         @. u *= cis_Λˣ_Λʸ
         apply_exp_p²!(u_grid, uₚ, uₚ_grid, exp_pʸ²₁, plan_forward_y, plan_backward_y)
@@ -436,49 +457,49 @@ function yoshida4_nonzeroA!(xh::XSpaceHamiltonian{R}, u, u_grid, uₚ, uₚ_grid
 
     n_t = length(ts)
     nsave = 2
-    gb₁ = g[1] * b1
-    gb₂ = g[1] * b2
+    ga₁ = g[1] * a1
+    ga₂ = g[1] * a2
+    g2a₁ = 2ga₁
 
-    # Work in the x-gauge frame between kinetic exponents; the local terms commute with this gauge phase.
+    function apply_exp_aN!(ga, cis_aU)
+        if U_iszero
+            @. u *= cis(ga * abs2(u))
+        else
+            @. u *= cis(ga * abs2(u)) * cis_aU
+        end
+        return
+    end
+
+    ShowProgress && (progress = ProgressMeter.Progress(n_t-1))
+    apply_exp_aN!(ga₁, cis_a₁U)
     !Λˣ_iszero && (@. u *= conj(cis_Λˣ))
-    apply_exp_aL!(exp_a₁L)
     for it in 2:n_t
-        if U_iszero
-            @. u *= cis(gb₁ * abs2(u))
-        else
-            @. u *= cis(gb₁ * abs2(u)) * cis_b₁U
-        end
-        apply_exp_aL!(exp_a₂L)
-        if U_iszero
-            @. u *= cis(gb₂ * abs2(u))
-        else
-            @. u *= cis(gb₂ * abs2(u)) * cis_b₂U
-        end
-        apply_exp_aL!(exp_a₂L)
-        if U_iszero
-            @. u *= cis(gb₁ * abs2(u))
-        else
-            @. u *= cis(gb₁ * abs2(u)) * cis_b₁U
-        end
+        apply_exp_bL!(exp_b₁L)
+        apply_exp_aN!(ga₂, cis_a₂U)
+        apply_exp_bL!(exp_b₂L)
+        apply_exp_aN!(ga₂, cis_a₂U)
+        apply_exp_bL!(exp_b₁L)
 
         if it == save_indices[nsave]
-            apply_exp_aL!(exp_a₁L)
             !Λˣ_iszero && (@. u *= cis_Λˣ)
+            apply_exp_aN!(ga₁, cis_a₁U)
             copy!(us[nsave], u)
             nsave += 1
             if it < n_t
+                apply_exp_aN!(ga₁, cis_a₁U)
                 !Λˣ_iszero && (@. u *= conj(cis_Λˣ))
-                apply_exp_aL!(exp_a₁L)
             end
         else
-            apply_exp_aL!(exp_2a₁L)
+            apply_exp_aN!(g2a₁, cis_2a₁U)
         end
+        ShowProgress && ProgressMeter.next!(progress)
     end
     return GPESolution(ts[save_indices], us)
 end
 
 """
-Apply the exponential exp(𝑝ⁱ²) to the x-space state `u`, by transforming to p-space (and using uₚ as a buffer).
+Apply the exponential exp(𝑝ⁱ²) to the x-space state `u`, by transforming to p-space using the given FFT plans (and using uₚ as a buffer).
+`u_grid` and `uₚ_grid` are the views reshaped into a rank-D tensor, in agreement with the plans.
 Used during split-step integration with nonzero vector potential.
 """
 function apply_exp_p²!(u_grid, uₚ, uₚ_grid, exp_pⁱ², plan_forward, plan_backward)
@@ -489,7 +510,8 @@ function apply_exp_p²!(u_grid, uₚ, uₚ_grid, exp_pⁱ², plan_forward, plan_
 end
 
 """
-Apply the exponential exp(𝐩²) to the x-space state `u`, by transforming to p-space (and using uₚ as a buffer).
+Apply the exponential exp(𝐩²) to the x-space state `u`, by transforming to p-space using `FourierTransformerX` object `ft` (and using uₚ as a buffer).
+`u_grid` and `uₚ_grid` are the views reshaped into a rank-D tensor (to avoid automatic reshaping in `transform!` every time).
 Used during split-step integration with zero vector potential.
 """
 function apply_exp_p²!(u_grid, uₚ, uₚ_grid, ft::FourierTransformerX, exp_p²)

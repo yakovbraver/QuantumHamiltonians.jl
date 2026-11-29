@@ -3,6 +3,9 @@ uuid = "60faaa36-42bd-44c6-92a9-1db15a778fca"
 version = "0.1.0"
 authors = ["Yakov Braver <jakovbraver@gmail.com>"]
 
+[workspace]
+projects = ["test"]
+
 [deps]
 ArnoldiMethod = "ec485272-7323-5ecc-a04f-4719b315124d"
 FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
@@ -16,11 +19,11 @@ NonlinearSolve = "8913a72c-1f9b-4ce2-8d82-65094dcecaec"
 OrdinaryDiffEq = "1dea7af3-3e70-54e6-95c3-0bf5283fa5ed"
 OrdinaryDiffEqExponentialRK = "e0540318-69ee-4070-8777-9e2de6de23de"
 OrdinaryDiffEqLinear = "521117fe-8c41-49f8-b3b6-30780b3f0fb5"
+ProgressMeter = "92933f4c-e287-5a05-a399-4b506db050ca"
 SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 
 [compat]
-julia = "1.12"
 ArnoldiMethod = "0.4.0"
 FFTW = "1.10.0"
 FLoops = "0.2.1"
@@ -32,7 +35,6 @@ NonlinearSolve = "4.15.0"
 OrdinaryDiffEq = "7.8.1"
 OrdinaryDiffEqExponentialRK = "2.3.1"
 OrdinaryDiffEqLinear = "2.3.0"
+ProgressMeter = "1.13.0"
 SciMLOperators = "1.14.1"
-
-[workspace]
-projects = ["test"]
+julia = "1.12"

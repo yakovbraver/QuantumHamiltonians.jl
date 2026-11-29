@@ -1,26 +1,34 @@
 """
 Convenience caller for the 1-component case, where:
-    * `ψ₀` is an analytic function or an array representing the discretised function
+    * `ψ₀` is an analytic function or an array representing the sampled function
     * `g` is a number
-    * `𝛬` is a vector of integrals of 𝐴
+    * `𝛬` is a `Vector` of integrals of `𝐴`
 """
 function propagate(xh::XSpaceHamiltonian{R}, ψ₀::Union{Function, AbstractArray{<:Number}}, g::R, 𝛬::AbstractVector{<:Function}=fill(zero, size(xh.L));
                    T_max::R, dt::R, itime::Bool=false,
                    solver=(itime ? ODE_EXP.LawsonEuler(;krylov=true, m=5) : ODE_EXP.ETDRK4(;krylov=true, m=5)),
-                   nsaves::Integer=0) where {R}
-    propagate(xh, [ψ₀], [g;;], reshape(𝛬, (1, length(xh.L))); T_max, dt, itime, solver, nsaves) # rehspae 𝛬 into a matrix it match the shape of `xh.A`
+                   nsaves::Integer=0, showprogress::Val=Val(false)) where R
+    propagate(xh, [ψ₀], [g;;], reshape(𝛬, (1, length(xh.L))); T_max, dt, itime, solver, nsaves, showprogress) # rehspae 𝛬 into a matrix to match the shape of `xh.A`
 end
 
 """
 Propagate the time-dependent Schrödinger or Gross-Pitaevskii (with nonlinearity matrix `g`) equation (SE and GPE, respectively) for the initial wave function `ψ₀`.
 `ψ₀` can be:
     1. A vector of x-space analytic functions (one for each component);
-    2. A vector of etiher D-dimensional arrays or flattened vectors, one for each component, representing discretised x-space functions.
+    2. A vector of etiher D-dimensional arrays or flattened vectors, one for each component, representing sampled x-space functions.
     3. An x-space flattened vector, such as one obtained during diagonalisation. This is the format using throughout the solving; inputs of types 1 and 2 are converted to this type.
 Set `itime=true` for imaginary time propagation.
 Two solving methods are supported:
-    1. Split-step method using 2nd order Strang splitting or 4th order Yoshida splitting. Pass `solver=:strang2` or `solver=:yoshida4`, respectively.
-       If a vector potential is present, then pass the gauge-phases vector `𝛬=[𝛬ˣ, 𝛬ʸ]` satisfying 𝜕ⁱ𝛬ⁱ = 𝐴ⁱ.
+    1. Split-step method:
+        * imaginary time: 1st order Lie, split as exp(ℎ𝑁)exp(ℎ𝐿) with 𝑁 = 𝑟(𝑈 + 𝑔|𝜓|²𝜓) and 𝐿 = 𝑟(𝐩 - 𝐀)².
+          `:lie` (recommended) uses the value of |𝜓|² frozen at each substep when applying exp(ℎ𝑁)
+          `:_lie` uses the exact solution of 𝜕ₜ𝜓 = 𝐿𝜓 as in https://doi.org/10.1137/S1064827503422956.
+        * real time: 2st order Strang or 4th order Ysohida:
+          `:strang2`  splits in the order 𝑁/2|𝐿|𝑁/2
+          `:_strang2` splits in the order 𝐿/2|𝑁|𝐿/2 -- slightly slower than `:strang2` for large `nsaves`, but ~2x smaller energy drift
+          `:yoshida4` splits in the order 𝑎₁𝐿|𝑏₁𝑁|𝑎₂𝐿|𝑏₂𝑁|𝑎₂𝐿|𝑏₁𝑁|𝑎₁𝐿
+       If a vector potential is present, then pass the matrix `𝛬` of gauge-phase functions satisfying 𝜕ⁱ𝛬ⁱ = 𝐴ⁱ.
+       Passing `showprogress=Val(true)` will show the progress bar during propagation.
        For the split-step method, the value of `xh.symmetrize_pA` does not matter.
        The returned `sol` object is a simple struct containing saved time moments in `sol.t` and saved flattened states in `sol.u`.
     2. Exponential integration. In this case, `solver` is a DifferentialEquations.jl Semilinear Split ODE Solvers from https://docs.sciml.ai/DiffEqDocs/stable/solvers/split_ode_solve/, with Krylov necessarily enabled.
@@ -32,7 +40,7 @@ For real-time GPE, the default is `ETDRK4(;krylov=true, m=5)`; lower order varia
 function propagate(xh::XSpaceHamiltonian{R, T}, ψ₀::Union{AbstractVector{<:Function}, AbstractVector{<:Number}, AbstractVector{<:AbstractArray{<:Number}}}, g::AbstractMatrix{R}, 𝛬::AbstractMatrix{<:Function}=fill(zero, size(xh.A));
                    T_max::R, dt::R, itime::Bool=false,
                    solver=(itime ? ODE_EXP.LawsonEuler(;krylov=true, m=5) : ODE_EXP.ETDRK4(;krylov=true, m=5)),
-                   nsaves::Integer=0) where {R, T}
+                   nsaves::Integer=0, showprogress::Val=Val(false)) where {R, T}
     T_max ≥ dt || throw(ArgumentError("`T_max < dt` is not allowed")) 
     nsaves ≥ 0 || throw(ArgumentError("`nsaves < 0` is not allowed")) 
     if solver isa Symbol
@@ -84,7 +92,7 @@ function propagate(xh::XSpaceHamiltonian{R, T}, ψ₀::Union{AbstractVector{<:Fu
     end
 
     if solver isa Symbol # split-step branch. `ψ_input` is a copy of `ψ₀`, and it will be mutated
-        return split_step!(xh, ψ_input, g, 𝛬; T_max, dt, itime, nsaves, solver)
+        return split_step!(xh, ψ_input, g, 𝛬; T_max, dt, itime, nsaves, solver, showprogress)
     end
 
     # The equation i∂ₜ𝜓 = 𝐻𝜓 + 𝑔|𝜓|²𝜓 is coded as ∂ₜ𝜓 = -i𝐻𝜓 -i𝑔|𝜓|²𝜓.
