@@ -430,6 +430,41 @@ function get_EμN(xh::XSpaceHamiltonian, ψ::AbstractVector{<:Number}, g::Abstra
     end
 end
 
+
+"Apply the dimensionless angular-momentum operator 𝐿ᶻ = -i(𝑥𝜕ʸ - 𝑦𝜕ˣ) to every component of a flattened cis-basis x-space state."
+@views function apply_Lz!(out::AbstractVector{<:Number}, ψ::AbstractVector{<:Number}, xh::XSpaceHamiltonian)
+    (;B, nc, δ, ∇, ft, buff_complex, buff_complex2, buff_complex3) = xh
+    D = length(xh.L)
+    if D == 1
+        error("Lz is inapplicable in 1 dimension.")
+    elseif D == 2
+        ngrid = size(ft.plan_forward, 1)
+        # reshape vectors of 𝑥s and 𝑦s to allow for broadcasting them along required dimensions
+        xs = ft.xs[:, 1] # a column; `xs .* M` multiplies the `i`th row of `M` by `xs[i]`
+        ys = reshape(ft.xs[:, 2], 1, ngrid) # a row; `ys .* M` multiplies the `i`th column of `M` by `ys[i]`
+        for c in 1:nc
+            window = (c-1)B+1:c*B
+            ψᶜ = ψ[window]
+            Lᶻψᶜ = out[window]
+            Lᶻψᶜ_grid = reshape(Lᶻψᶜ, ngrid, ngrid)
+            transform!(buff_complex, ft, ψᶜ; direction=:forward)
+
+            # `∇[i]` contains 𝑝ⁱ = -i𝛿𝜕ⁱ, so we caculate 𝐿ᶻ = (𝑥𝑝ʸ - 𝑦𝑝ˣ) / 𝛿
+            @. buff_complex2 = ∇[2] * buff_complex
+            transform!(buff_complex3, ft, buff_complex2; direction=:backward, normalise=true)
+            Lᶻψᶜ_grid .= xs .* reshape(buff_complex3, ngrid, ngrid)
+
+            @. buff_complex2 = ∇[1] * buff_complex
+            transform!(buff_complex3, ft, buff_complex2; direction=:backward, normalise=true)
+            Lᶻψᶜ_grid .-= ys .* reshape(buff_complex3, ngrid, ngrid)
+            @. Lᶻψᶜ /= δ
+        end
+    else
+        error("`apply_Lz` not implemented in $D dimensions.")
+    end
+    return out
+end
+
 ################ StateVector approach ################
 
 # The methods below enable diagonalisation whereby an instance of `XSpaceHamiltonian` acts on an instance of `StateVector`,

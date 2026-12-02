@@ -1,7 +1,7 @@
 "A version of `find_stationary` accepting `ψ₀` as a vector of analytic functions (one for each component)."
 function find_stationary(qh::Union{PSpaceHamiltonian{Storage, R, T}, XSpaceHamiltonian{R, T}}, ψ₀::AbstractVector{<:Function},
                          g::AbstractMatrix{R}, μ::Union{R, AbstractVector{R}}, natoms::Union{Nothing, R, AbstractVector{R}}=nothing; searchreal=false,
-                         solver=NLS.NewtonRaphson, ls_solver=LS.KrylovJL_GMRES, ls_prec::Symbol=:none, ls_kwargs=(;), kwargs...) where {Storage, R, T}
+                         Lz_avg::R=zero(R), Ω::R=zero(R), solver=NLS.NewtonRaphson, ls_solver=LS.KrylovJL_GMRES, ls_prec::Symbol=:none, ls_kwargs=(;), kwargs...) where {Storage, R, T}
     (;B, nc, ft) = qh
 
     # Prepare the input wf `ψ_input`. By default, its length is `nc*B`, but if `natoms` is passed then we need additional `nc` elements to represent the 𝜇s that are being optimised.
@@ -19,13 +19,13 @@ function find_stationary(qh::Union{PSpaceHamiltonian{Storage, R, T}, XSpaceHamil
         end
     end
 
-    find_stationary(qh, ψ_input, g, μ, natoms; searchreal, solver, ls_prec, ls_solver, ls_kwargs, kwargs...)
+    find_stationary(qh, ψ_input, g, μ, natoms; searchreal, Lz_avg, Ω, solver, ls_prec, ls_solver, ls_kwargs, kwargs...)
 end
 
 "A version of `find_stationary` accepting `ψ₀` as a vector of etiher D-dimensional arrays or flattened vectors, one for each component, representing discretised x-space functions."
 function find_stationary(qh::Union{PSpaceHamiltonian{Storage, R, T}, XSpaceHamiltonian{R, T}}, ψ₀::AbstractVector{<:AbstractArray},
                          g::AbstractMatrix{R}, μ::Union{R, AbstractVector{R}}, natoms::Union{Nothing, R, AbstractVector{R}}=nothing; searchreal=false,
-                         solver=NLS.NewtonRaphson, ls_solver=LS.KrylovJL_GMRES, ls_prec::Symbol=:none, ls_kwargs=(;), kwargs...) where {Storage, R, T}
+                         Lz_avg::R=zero(R), Ω::R=zero(R), solver=NLS.NewtonRaphson, ls_solver=LS.KrylovJL_GMRES, ls_prec::Symbol=:none, ls_kwargs=(;), kwargs...) where {Storage, R, T}
     (;B, nc) = qh
 
     # Prepare the input wf `ψ_input`. By default, its length is `nc*B`, but if `natoms` is passed then we need additional `nc` elements to represent the 𝜇s that are being optimised.
@@ -43,14 +43,14 @@ function find_stationary(qh::Union{PSpaceHamiltonian{Storage, R, T}, XSpaceHamil
         end
     end
 
-    find_stationary(qh, ψ_input, g, μ, natoms; searchreal, solver, ls_prec, ls_solver, ls_kwargs, kwargs...)
+    find_stationary(qh, ψ_input, g, μ, natoms; searchreal, Lz_avg, Ω, solver, ls_prec, ls_solver, ls_kwargs, kwargs...)
 end
 
 """
 Find the stationary state of the Gross-Pitaevskii equation (with nonlinearity matrix `g`) starting from the initial guess `ψ₀`.
 Namely, solve the 𝑛-component system
     (𝐻𝑢)ᵢ + (∑ⱼ 𝑔ᵢⱼ|𝑢ⱼ|² - 𝜇ᵢ) 𝑢ᵢ = 0
-The solver support 3 modes:
+The solver support the following modes:
     1. (Default). Number of atoms is not fixed, chemical potentials are fixed.
         Then `natoms=nothing`, while `μ` is a vector of 𝜇ᵢ's of each component. In the 1-component case, `μ` is a scalar (a vector of one element will also work, but scalar is preferred).
     2. Number of atoms in each component is fixed, chemical potentials are not fixed. In the 1-component case, this is not applicable -- use mode 3 instead.
@@ -61,6 +61,9 @@ The solver support 3 modes:
         Then `natoms` is the total number of atoms (a scalar), while `μ` is an initial guess of 𝜇 (also a scalar). This works in the 1-component case as well.
         The system is augmented with the equation
             ∑ᵢ∫𝑢ᵢ²d𝑥 - 𝑁 = 0
+    4. All modes 1-3 additionally support solving the GPE in the rotating frame, for a fixed value of angular momentum per particle ⟨𝐿ᶻ⟩/𝑁.
+        This mode is activated by passing a nonzero value for the keyword argument `Lz_avg`. The rotation frequency Ω acts as a Lagrange multiplier; provide an initial guess using the keyword argument `Ω`.
+        Currently this mode is supported ony for 2D `XSpaceHamiltonian`s using the `:cis` basis.
 `ψ₀` can be:
     1. A vector of x-space analytic functions (one for each component);
     2. A vector of etiher D-dimensional arrays or flattened vectors, one for each component, representing discretised x-space functions.
@@ -74,14 +77,22 @@ Keyword arguments:
     * `ls_kwargs`: a named tuple of keyword arguments to pass to the Krylov solver, such as `verbose` (0 or 1), `itmax`, `rtol`, `atol`, etc.
       Note that these are passed to the solver constructor [such as `KrylovJL_GMRES()`] rather than passing to `LinearSolve.solve()`.
 Any additional keyword arguments, such as `abstol`, `maxiters`, `maxtime`, will be passed directly to `NonlinearSolve.solve()`.
-Return a tuple `(xs, ys, …, ψ, μs)`, where `ψ` is a flattened x-space vector holding all components, while `μs` is a vector/scalar of the 
-found chemical potentials; if solving was performed under fixed 𝜇s given by the input `μ`, then the same input values are returned, i.e. `μs = μ`.
+Return a tuple `(xs, ys, …, ψ, μs, Ω)`, where `ψ` is a flattened x-space vector holding all components, while `μs` is a vector/scalar of the 
+found chemical potential(s). If solving was performed under fixed 𝜇s given by the input `μ`, then the same input values are returned, i.e. `μs = μ`.
+The found rotation frequency `Ω` is contained in the tuple only when solving in mode 4.
 """
 function find_stationary(qh::Union{PSpaceHamiltonian{Storage, R, T}, XSpaceHamiltonian{R, T}}, ψ₀::AbstractVector{<:Number},
                          g::AbstractMatrix{R}, μ::Union{R, AbstractVector{R}}, natoms::Union{Nothing, R, AbstractVector{<:R}}=nothing; searchreal=false,
-                         solver=NLS.NewtonRaphson, ls_solver=LS.KrylovJL_GMRES, ls_prec::Symbol=:none, ls_kwargs=(;), kwargs...) where {Storage, R, T}
+                         Lz_avg::R=zero(R), Ω::R=zero(R), solver=NLS.NewtonRaphson, ls_solver=LS.KrylovJL_GMRES, ls_prec::Symbol=:none, ls_kwargs=(;), kwargs...) where {Storage, R, T}
     ls_prec in (:none, :block_jacobi) || throw(ArgumentError("unsupported preconditioner `$ls_prec`. Available options: `:none`, `:block_jacobi`."))
     (;B, nc) = qh
+    rotating = !iszero(Lz_avg)
+    if rotating
+        qh isa XSpaceHamiltonian || throw(ArgumentError("rotating-frame stationary solves are only implemented for XSpaceHamiltonian"))
+        length(qh.xlims) == 2 || throw(ArgumentError("rotating-frame stationary solves require a 2D Hamiltonian"))
+        qh.basis == :cis || throw(ArgumentError("rotating-frame stationary solves are only implemented for basis=:cis"))
+        !searchreal || throw(ArgumentError("rotating-frame stationary solves require searchreal=false"))
+    end
     N_isfixed = natoms isa Number # true if total number of atoms is fixed
 
     # make `μs_or_Ns` point to the right thing and prepare input state
@@ -116,6 +127,7 @@ function find_stationary(qh::Union{PSpaceHamiltonian{Storage, R, T}, XSpaceHamil
             μs_or_Ns = kron(natoms, ones(2)) # do [𝑁₁, 𝑁₂] -> [𝑁₁, 𝑁₁, 𝑁₂, 𝑁₂]
             working_length = nc_effective*(B+1) # initial state must have `nc_effective` extra elements for 𝜇s
         end
+        working_length += Int(rotating)
 
         if length(ψ₀) == working_length # = user used the helper methods, so `ψ₀` already has the correct length
             ψ_input = ψ₀
@@ -129,16 +141,19 @@ function find_stationary(qh::Union{PSpaceHamiltonian{Storage, R, T}, XSpaceHamil
         
         # now can set final `nc` elements containing unknown 𝜇s, using the passed `μ` as the initial guess
         if N_isfixed
-            ψ_input[end] = μ
+            ψ_input[end-Int(rotating)] = μ
         elseif natoms isa Vector
-            ψ_input[end-nc_effective+1:end] .= kron(μ, ones(2)) # repeat each 𝜇 twice and assign
+            ψ_input[end-nc_effective-Int(rotating)+1:end-Int(rotating)] .= kron(μ, ones(2)) # repeat each 𝜇 twice and assign
         end
+        rotating && (ψ_input[end] = Ω)
     end
 
     if ls_prec == :block_jacobi
         qh isa XSpaceHamiltonian || throw(ArgumentError("preconditioning is only implemented for XSpaceHamiltonian"))
-        μs = isnothing(natoms) ? μ : zeros(R, nc) # the first case means 𝜇s are fixed, so use them; otherwise pass zeros
-        prec = GPEJacobiPreconditioner(qh, g, nc_effective; searchreal, μs, N_isfixed)
+        μs = isnothing(natoms) ? (μ isa Number ? [μ] : μ) : zeros(R, nc) # the first case means 𝜇s are fixed, so use them (but make a vector if a number is passed in 1-component case); otherwise pass zeros
+        n_μvars = isnothing(natoms) ? 0 : # determine the number of chemical-potential variables appended to the wave function
+                          N_isfixed ? 1 : nc_effective
+        prec = GPEJacobiPreconditioner(qh, g, nc_effective; searchreal, μs, N_isfixed, n_μvars, ir=Int(rotating))
     else
         prec = nothing
     end
@@ -162,7 +177,9 @@ function find_stationary(qh::Union{PSpaceHamiltonian{Storage, R, T}, XSpaceHamil
             complex_buff2 = similar(complex_buff1)
         end
          
-        params = (qh, g_input, μs_or_Ns, nc_effective, u², u²_sum, uⱼvⱼ, complex_buff1, complex_buff2)
+        Lᶻu = rotating ? Vector{Complex{R}}(undef, B*nc) : nothing
+        Lᶻv = rotating ? similar(Lᶻu) : nothing
+        params = (qh, g_input, μs_or_Ns, nc_effective, u², u²_sum, uⱼvⱼ, complex_buff1, complex_buff2, Lz_avg, Lᶻu, Lᶻv)
         jvp = isnothing(prec) ? jvp_gpe_stationary! :
                                 (Jv, v, u, p) -> (update!(prec, u); jvp_gpe_stationary!(Jv, v, u, p))
         nlfunction = NLS.NonlinearFunction(gpe_stationary!; jvp)
@@ -179,9 +196,9 @@ function find_stationary(qh::Union{PSpaceHamiltonian{Storage, R, T}, XSpaceHamil
     sol = NLS.solve(prob, nls_solver; finalkwargs...)
 
     if searchreal
-        if length(sol.u) > B*nc # solution has extra elements for 𝜇s -- extract them
+        if !isnothing(natoms) # solution has extra elements for 𝜇s -- extract them
             u_sol = sol.u[1:B*nc]
-            μ_sol = N_isfixed ? sol.u[end] : sol.u[end-nc+1:end]
+            μ_sol = N_isfixed ? sol.u[B*nc+1] : sol.u[B*nc+1:B*nc+nc]
         else # solution has no extra elements; 𝜇s have been fixed by the user
             u_sol = sol.u
             μ_sol = μ # for consistency, return back user's 𝜇s
@@ -192,14 +209,15 @@ function find_stationary(qh::Union{PSpaceHamiltonian{Storage, R, T}, XSpaceHamil
         for c in 1:nc
             u_sol[(c-1)B+1:c*B] .= complex.(sol.u[(c-1)*2B+1:(c-1)*2B+B], sol.u[(c-1)*2B+B+1:c*2B])
         end
-        if length(sol.u) > B*nc_effective # solution has extra elements for 𝜇s -- extract them
-            μ_sol = N_isfixed ? sol.u[end] : sol.u[end-nc_effective+1:2:end]
+        if !isnothing(natoms) # solution has extra elements for 𝜇s -- extract them
+            μ_sol = N_isfixed ? sol.u[B*nc_effective+1] : sol.u[B*nc_effective+1:2:B*nc_effective+nc_effective]
         else # solution has no extra elements; 𝜇s have been fixed by the user
             μ_sol = μ # for consistency, return back user's 𝜇s
         end 
     end
 
-    return ntuple(i -> qh.ft.xs[:, i], size(qh.ft.xs, 2))..., u_sol, μ_sol # first part splits `xs` into a tuple (𝑥, 𝑦, …)
+    xs = ntuple(i -> qh.ft.xs[:, i], size(qh.ft.xs, 2))
+    return rotating ? (xs..., u_sol, μ_sol, sol.u[end]) : (xs..., u_sol, μ_sol)
 end
 
 """
@@ -269,12 +287,20 @@ If only the total number of atoms 𝑁 is fixed, then there is a single unknown 
 An additional equation reads
     𝜇′ = ∑ᵢ∫𝑢ᵢ²d𝑥 - 𝑁
 
+For rotating solves with fixed average angular momentum per particle `Lz_avg` = ⟨𝐿ᶻ⟩/𝑁, the final element of `u` is the unknown rotation frequency Ω.
+The stationary equation gains `-Ω𝐿ᶻ𝑢`, and the final residual is the angular momentum per particle,
+    (∑ᵢ Re∫𝑢ᵢ⁺𝐿ᶻ𝑢ᵢd𝑥) / (∑ᵢ∫|𝑢ᵢ|²d𝑥) - ⟨𝐿ᶻ⟩.
+
 Used for finding the steady state with nonlinear solve.
 """
 @views function gpe_stationary!(du, u::AbstractVector{R}, params) where R <: Real
-    qh, g, μs_or_Ns, nc, u², u²_sum, uⱼvⱼ, complex_buff1, complex_buff2 = params # if "searchreal=true", then `nc` equals `xh.nc`, otherwise `nc` equals `2xh.nc`
+    qh, g, μs_or_Ns, nc, u², u²_sum, uⱼvⱼ, complex_buff1, complex_buff2, Lz_avg, Lᶻu, Lᶻv = params # if "searchreal=true", then `nc` equals `xh.nc`, otherwise `nc` equals `2xh.nc`
     B = qh.B
-    μs_arefixed = length(u) == B*nc # is 𝜇s are not fixed, then `length(u)` exceeds `B*nc` because `u` then also contains the 𝜇s
+    rotating = !iszero(Lz_avg)
+    ir = Int(rotating)
+    nμ = length(u) - B*nc - ir # number of slots of `u` used for the chemical potentials. If there are none, then chemical potentials are fixed.
+    μs_arefixed = iszero(nμ)
+    Ω = u[end] # if `!rotating`, the `u[end]` is not the frequency, but it won't be used in that case at all
     
     ### Linear part
     if isnothing(complex_buff1) # true in the "searchreal" case
@@ -284,6 +310,10 @@ Used for finding the steady state with nonlinear solve.
             complex_buff1[(c-1)B+1:c*B] .= complex.(u[(c-1)*2B+1:(c-1)*2B+B], u[(c-1)*2B+B+1:c*2B])
         end 
         mul!(complex_buff2, qh, complex_buff1)
+        if rotating
+            apply_Lz!(Lᶻu, complex_buff1, qh)
+            @. complex_buff2 -= Ω * Lᶻu
+        end
         for c in 1:nc÷2
             du[(c-1)*2B+1:(c-1)*2B+B] .= real.(complex_buff2[(c-1)B+1:c*B])
             du[(c-1)*2B+B+1:c*2B] .= imag.(complex_buff2[(c-1)B+1:c*B])
@@ -306,7 +336,7 @@ Used for finding the steady state with nonlinear solve.
         end
         # make `μᵢ` point to the chemical potential: that contained in `μs_or_Ns[i]` if 𝜇s are fixed, or last elements of `u` otherwise
         μᵢ = μs_arefixed ? μs_or_Ns[i] :
-             μs_or_Ns isa Number ? u[end] : u[end-nc+i]
+             μs_or_Ns isa Number ? u[end-ir] : u[end-ir-nc+i]
         window = (i-1)B+1:i*B
         duᵢ = du[window] # must create a view separately for @turbo to work in the next line
         @turbo @. duᵢ += (u²_sum - μᵢ) * u[window]
@@ -317,22 +347,32 @@ Used for finding the steady state with nonlinear solve.
             for i in 1:nc
                 u²_sum += integrate(u²[i], qh)
             end
-            du[end] = u²_sum - μs_or_Ns
+            du[end-ir] = u²_sum - μs_or_Ns
         else # numbers of atoms in each component are fixed -- will place (∫𝑢ᵢ²d𝑥 - 𝑁ᵢ) into `nc` last elements of `du` respectively
             if isnothing(complex_buff1) # true in the "searchreal" case
                 for i in 1:nc
-                    du[end-nc+i] = integrate(u²[i], qh) - μs_or_Ns[i]
+                    du[end-ir-nc+i] = integrate(u²[i], qh) - μs_or_Ns[i]
                 end
             else # complex case: the integrals are ∫(𝑢ᵢ²+𝑢ᵢ₊₁²)d𝑥, but every second is the same 
                 for i in 1:nc
                     if isodd(i) # then calculate ∫(𝑢ᵢ²+𝑢ᵢ₊₁²)d𝑥 - 𝑁ᵢ
-                        du[end-nc+i] = (integrate(u²[i], qh) + integrate(u²[i+1], qh)) - μs_or_Ns[i]
+                        du[end-ir-nc+i] = (integrate(u²[i], qh) + integrate(u²[i+1], qh)) - μs_or_Ns[i]
                     else # then use the result from the previous iteration
-                        du[end-nc+i] = du[end-nc+i-1]
+                        du[end-ir-nc+i] = du[end-ir-nc+i-1]
                     end
                 end
             end
         end
+    end
+    if rotating # then caculate (∑ᵢ Re∫𝑢ᵢ⁺𝐿ᶻ𝑢ᵢd𝑥) / (∑ᵢ∫|𝑢ᵢ|²d𝑥) - ⟨𝐿ᶻ⟩ and store this in the last element of `du`
+        N = zero(R)
+        Lᶻ = zero(R)
+        for c in 1:nc÷2
+            N += integrate(u²[2c-1], qh) + integrate(u²[2c], qh)
+            window = (c-1)*B+1:c*B
+            Lᶻ += real(inner_prod(complex_buff1[window], Lᶻu[window], qh))
+        end
+        du[end] = Lᶻ / N - Lz_avg
     end
     return
 end
@@ -352,10 +392,13 @@ Equations (𝐽𝑣)ᵢ are the same, while an additional equation reads
 Used for finding the steady state with nonlinear solve.
 """
 @views function jvp_gpe_stationary!(Jv, v::AbstractVector{R}, u, params) where R <: Real
-    qh, g, μs_or_Ns, nc, u², u²_sum, uⱼvⱼ, complex_buff1, complex_buff2 = params
+    qh, g, μs_or_Ns, nc, u², u²_sum, uⱼvⱼ, complex_buff1, complex_buff2, Lz_avg, Lᶻu, Lᶻv = params
     B = qh.B
-    # make `μ` point to the chemical potentials: those contained in `μs_or_Ns` if 𝜇s are fixed, or last elements of `u` otherwise
-    μs_arefixed = length(u) == B*nc # is 𝜇s are not fixed, then `length(u)` exceeds `B*nc` because `u` then also contains the 𝜇s
+    rotating = !iszero(Lz_avg)
+    ir = Int(rotating)
+    nμ = length(u) - B*nc - ir # number of slots of `u` used for the chemical potentials. If there are none, then chemical potentials are fixed.
+    μs_arefixed = iszero(nμ)
+    Ω = u[end] # if `!rotating`, the `u[end]` is not the frequency, but it won't be used in that case at all
     
     ### Linear part
     if isnothing(complex_buff1) # true in the "searchreal" case
@@ -365,10 +408,26 @@ Used for finding the steady state with nonlinear solve.
             complex_buff1[(c-1)B+1:c*B] .= complex.(v[(c-1)*2B+1:(c-1)*2B+B], v[(c-1)*2B+B+1:c*2B])
         end 
         mul!(complex_buff2, qh, complex_buff1)
+        if rotating
+            apply_Lz!(Lᶻv, complex_buff1, qh)
+            @. complex_buff2 -= Ω * Lᶻv
+        end
         for c in 1:nc÷2
             Jv[(c-1)*2B+1:(c-1)*2B+B] .= real.(complex_buff2[(c-1)B+1:c*B])
             Jv[(c-1)*2B+B+1:c*2B] .= imag.(complex_buff2[(c-1)B+1:c*B])
-        end 
+        end
+    end
+
+    if rotating # then add real and imagianry parts of 𝛿Ω𝐿ᶻ𝑢 to first and second half of `Jv`
+        for c in 1:nc÷2
+            complex_buff1[(c-1)B+1:c*B] .= complex.(u[(c-1)*2B+1:(c-1)*2B+B], u[(c-1)*2B+B+1:c*2B])
+        end
+        apply_Lz!(Lᶻu, complex_buff1, qh)
+        δΩ = v[end]
+        for c in 1:nc÷2
+            Jv[(c-1)*2B+1:(c-1)*2B+B] .-= δΩ .* real.(Lᶻu[(c-1)*B+1:c*B])
+            Jv[(c-1)*2B+B+1:c*2B] .-= δΩ .* imag.(Lᶻu[(c-1)*B+1:c*B])
+        end
     end
     
     ### Nonlinear part
@@ -392,7 +451,7 @@ Used for finding the steady state with nonlinear solve.
             @turbo @. u²_sum += g[i,j] * uⱼvⱼ[j]
         end
         if !μs_arefixed
-            δμ = μs_or_Ns isa Number ? v[end] : v[end-nc+i] # additional term if 𝜇s are not fixed;
+            δμ = μs_or_Ns isa Number ? v[end-ir] : v[end-ir-nc+i] # additional term if 𝜇s are not fixed;
             @. u²_sum -= δμ/2 # divide by 2 to compensate the overall factor in the next line
         end
         @turbo @. Jvᵢ += 2uᵢ * u²_sum
@@ -404,7 +463,7 @@ Used for finding the steady state with nonlinear solve.
         end
         # make `μᵢ` point to the chemical potential: that contained in `μs_or_Ns[i]` if 𝜇s are fixed, or last elements of `u` otherwise
         μᵢ = μs_arefixed ? μs_or_Ns[i] :
-             μs_or_Ns isa Number ? u[end] : u[end-nc+i]
+             μs_or_Ns isa Number ? u[end-ir] : u[end-ir-nc+i]
         @turbo @. Jvᵢ += (u²_sum - μᵢ) * vᵢ
     end
     if !μs_arefixed # then update last `nc` elements of `Jv` corresponding to the chemical potentials. In this case, `μs_or_Ns` contains 𝑁ᵢ's.
@@ -413,22 +472,36 @@ Used for finding the steady state with nonlinear solve.
             for i in 1:nc
                 uᵢvᵢ_sum += integrate(uⱼvⱼ[i], qh)
             end
-            Jv[end] = 2uᵢvᵢ_sum
+            Jv[end-ir] = 2uᵢvᵢ_sum
         else # numbers of atoms in each component are fixed -- will place 2∫𝑢ᵢ𝑣ᵢd𝑥 into `nc` last elements of `du` respectively
             if isnothing(complex_buff1) # true in the "searchreal" case
                 for i in 1:nc
-                    Jv[end-nc+i] = 2integrate(uⱼvⱼ[i], qh)
+                    Jv[end-ir-nc+i] = 2integrate(uⱼvⱼ[i], qh)
                 end
             else
                 for i in 1:nc
                     if isodd(i) # then calculate 2∫(𝑢ᵢ𝑣ᵢ + 𝑢ᵢ₊₁𝑣ᵢ₊₁)d𝑥
-                        Jv[end-nc+i] = 2(integrate(uⱼvⱼ[i], qh) + integrate(uⱼvⱼ[i+1], qh))
+                        Jv[end-ir-nc+i] = 2(integrate(uⱼvⱼ[i], qh) + integrate(uⱼvⱼ[i+1], qh))
                     else # then use the result from the previous iteration
-                        Jv[end-nc+i] = Jv[end-nc+i-1]
+                        Jv[end-ir-nc+i] = Jv[end-ir-nc+i-1]
                     end
                 end
             end
         end
+    end
+    if rotating # then calculate 𝛿(𝐿ᶻ/𝑁) = (𝛿𝐿ᶻ)/𝑁 - 𝐿ᶻ𝛿𝑁/𝑁²
+        N = zero(R)
+        Lᶻ = zero(R)
+        δN = zero(R)
+        δLᶻ = zero(R)
+        for c in 1:nc÷2
+            ψ_window = (c-1)*B+1:c*B
+            N += integrate(u²[2c-1], qh) + integrate(u²[2c], qh)
+            δN += 2(integrate(uⱼvⱼ[2c-1], qh) + integrate(uⱼvⱼ[2c], qh))
+            Lᶻ += real(inner_prod(complex_buff1[ψ_window], Lᶻu[ψ_window], qh))
+            δLᶻ += 2real(inner_prod(complex_buff1[ψ_window], Lᶻv[ψ_window], qh))
+        end
+        Jv[end] = δLᶻ / N - Lᶻ * δN / N^2
     end
     return
 end

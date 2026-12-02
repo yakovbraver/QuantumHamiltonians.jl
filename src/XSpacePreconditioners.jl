@@ -193,7 +193,9 @@ mutable struct GPEJacobiPreconditioner{R, T, FourierTransformer, Jₚ_T}
     B::Int
     searchreal::Bool
     N_isfixed::Bool # true if the total number of atoms is fixed
-    μs::Vector{R}   # fixed 𝜇s of each component. Will contain zeros if 𝜇s are not fixed
+    n_μvars::Int # number of chemical-potential variables appended to the wave function; zero if 𝜇s are fixed
+    ir::Int # index that is 1 when rotation is present, and 0 otherwise, used for taking into account the additional rotation-frequency unknown
+    μs::Vector{R}   # fixed 𝜇s of each component. Will be empty if 𝜇s are not fixed
     g::Matrix{R}
     Jₚ::Vector{Jₚ_T}
     U_avg::Matrix{T}
@@ -217,7 +219,8 @@ Base.eltype(::Type{<:GPEJacobiPreconditioner{R}}) where R = R
 
 "Construct a `GPEJacobiPreconditioner` object. If 𝜇s are fixed, pass them as `μs`, otherwise do not pass."
 function GPEJacobiPreconditioner(xh::XSpaceHamiltonian{R, T}, g::AbstractMatrix{R}, nc_effective::Integer;
-                                 searchreal::Bool=false, μs::AbstractVector{R}=zeros(R, xh.nc), N_isfixed::Bool=false) where {R, T}
+                                 searchreal::Bool=false, μs::AbstractVector{R}=R[], N_isfixed::Bool=false,
+                                 n_μvars::Integer=0, ir::Int=0) where {R, T}
     nc_effective == (searchreal ? xh.nc : 2xh.nc) || throw(DimensionMismatch("effective component count does not match searchreal"))
     size(g) == (xh.nc, xh.nc) || throw(DimensionMismatch("g must have size ($(xh.nc), $(xh.nc))"))
     length(μs) == xh.nc || throw(DimensionMismatch("μs has the wrong number of physical components"))
@@ -258,11 +261,11 @@ function GPEJacobiPreconditioner(xh::XSpaceHamiltonian{R, T}, g::AbstractMatrix{
     Jₚ = [lu!(Matrix{R}(LA.I, nc_effective, nc_effective); check=true) for _ in 1:B]
 
     wf_length = nc_effective * B # length of the wave function vector of a single component, which is doubled in the complex case
-    prec = GPEJacobiPreconditioner(nc_effective, nc, B, searchreal, N_isfixed, μs, g, Jₚ, U_avg, A_avg, ∇, ∇², ft,
+    prec = GPEJacobiPreconditioner(nc_effective, nc, B, searchreal, N_isfixed, n_μvars, ir, μs, g, Jₚ, U_avg, A_avg, ∇, ∇², ft,
                                    Vector{R}(undef, wf_length), Vector{Complex{R}}(undef, wf_length),
                                    Vector{Complex{R}}(undef, wf_length), Vector{Complex{R}}(undef, nc_effective))
 
-    u_length = wf_length + (iszero(μs) ? (N_isfixed ? 1 : nc_effective) : 0) # include unknown chemical potentials when present
+    u_length = wf_length + n_μvars + ir
     update!(prec, zeros(R, u_length))
 
     return prec
@@ -270,11 +273,11 @@ end
 
 "Update the preconditioner using the nonlinear iteration state `f`."
 function update!(prec::GPEJacobiPreconditioner{R, T}, u::AbstractVector) where {R, T}
-    (;B, nc, nc_physical, g, ∇, ∇², searchreal) = prec
+    (;B, nc, nc_physical, g, ∇, ∇², searchreal, n_μvars, ir) = prec
 
-    μs = !iszero(prec.μs) ? prec.μs :
-         prec.N_isfixed ? fill(u[end], nc_physical) :
-         searchreal ? @view(u[end-nc+1:end]) : @view(u[end-nc+1:2:end]) # take every second element because every μ is duplicated in the per-component-N case
+    μs = n_μvars == 0 ? prec.μs : # if there are no variable 𝜇s, then they are fixed, and are stored in `prec.μs`
+         prec.N_isfixed ? fill(u[end-ir], nc_physical) :
+         searchreal ? @view(u[end-ir-nc+1:end-ir]) : @view(u[end-ir-nc+1:2:end-ir]) # take every second element because every μ is duplicated in the per-component-N case
 
     u²_avg = zeros(R, nc_physical)
     uᶜuᵈ_avg = zeros(R, 2, 2, nc_physical, nc_physical) # when !searchreal, the first two dimensions enumerate real and imaginary parts. When searchreal, then we only use the (1, 1, :, :) slice
@@ -373,9 +376,9 @@ end
             transform!(f′[window], prec.ft, buff[window]; direction=:backward, normalise=true)
         end
     end
-    if iszero(prec.μs)
-        nμ = prec.N_isfixed ? 1 : prec.nc
-        copyto!(f′, length(f)-nμ+1, f, length(f)-nμ+1, nμ)
+    nextra = prec.n_μvars + prec.ir # number of extra terms in `f` corresponding to the unknown 𝜇s and possibly the rotation frequency Ω
+    if nextra > 0
+        copyto!(f′, length(f)-nextra+1, f, length(f)-nextra+1, nextra) # copy the "extra" trailing elements of `f` as-is because the preconditioner is not acting on them
     end
     return f′
 end
