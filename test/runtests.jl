@@ -8,7 +8,7 @@ using Random
     include("1D.jl")
 end
 
-# ~ 2 min
+# ~ 2.5 min
 @testset "2D tests" begin
     include("2D.jl")
 end

@@ -9,7 +9,7 @@ import KrylovKit
 using ArnoldiMethod: partialschur, partialeigen
 using LinearAlgebra: Hermitian, Diagonal, diag, diagind, diagview, factorize, lu!, eigen, dot, mul!, normalize!, copy_adjoint!
 import LinearAlgebra: ldiv! # overloaded in XSpaceHamiltonians for preconditioning
-import LinearAlgebra as LA # mainly for the identity operator LA.I
+import LinearAlgebra as LA  # mainly for the identity operator LA.I
 import LinearMaps as LM
 import LinearSolve as LS
 import NonlinearSolve as NLS
@@ -20,7 +20,7 @@ import ProgressMeter
 
 export PSpaceHamiltonian, diagonalize!, make_eigenfunction, make_eigenfunctions, matrix_density, make_wavefunction,
        compute_wanniers!, make_wannierfunctions, make_wanniers_real, compute_tunneling, compute_tb_hamiltonian,
-       propagate, get_EμN, bdg_spectrum, find_stationary
+       propagate, get_EμN, bdg_spectrum, find_stationary, get_Lz_1comp
 export StateVector, XSpaceHamiltonian
 
 include("PSpaceHamiltonian.jl")

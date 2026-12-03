@@ -464,7 +464,17 @@ end
     nsaves = 50
 
     for A_iszero in (true, false)
-        𝐴 = A_iszero ? [nothing, nothing] : [𝐴ˣ, 𝐴ʸ]
+        if A_iszero
+            𝐴 = [nothing, nothing]
+            μ_gnd_true = 6.338400417854223
+            μ_vtx_true = 6.3290691241346835
+            Ω_true = 0.10035653594395906
+        else
+            μ_gnd_true = 6.370084098047037
+            μ_vtx_true = 6.360917362452285
+            Ω_true = 0.05072345931067964
+            𝐴 = [𝐴ˣ, 𝐴ʸ]
+        end
         xh = XSpaceHamiltonian([xlimits, xlimits], 𝑈, 𝐴; basis=:cis, M, δ=1/√2)
 
         # Thomas-Fermi trial wf for ground state search
@@ -474,6 +484,7 @@ end
         @. ψTF = √ψTF
 
         xs, ys, u, μ_gnd = find_stationary(xh, [ψTF], [g;;], μ_TF, natoms; reltol=1e-5)
+        @test μ_gnd ≈ μ_gnd_true atol=1e-13
         xs, ys, ψ_gnd = make_wavefunction(xh, u)
 
         ξ = 1/√(2μ_gnd[1]) # healing length
@@ -485,24 +496,26 @@ end
             ψ_gnd[1][I] * tanh(hypot(x-xᶜ, y-yᶜ)/(ξ√2)) * cis(ℓ*atan(y-yᶜ, x-xᶜ))
         end 
 
-        for solver in (:strang2, :yoshida4, QuantumHamiltonians.ODE_EXP.ETDRK4(;krylov=true, m=5))
+        Lz_avg = get_Lz_1comp(vec(ψ_ofc), xh)
+        xs, ys, u, μ_vtx, Ω = find_stationary(xh, [ψ_ofc], [g;;], μ_vtx_true, natoms; reltol=1e-2, Lz_avg, Ω=Ω_true)
+        xs, ys, ψ_vtx = make_wavefunction(xh, u; pad=0)
+        @test μ_vtx ≈ μ_vtx_true atol=5e-4 # the accuracy is not very high because the grid is crude, hence in practice all parameters depend on the angular position of the vortex
+        @test Ω ≈ Ω_true atol=2e-4
+
+        for solver in (:strang2, :_strang2, :yoshida4, QuantumHamiltonians.ODE_EXP.ETDRK4(;krylov=true, m=5))
             if A_iszero
-                E_drift = solver == :strang2  ? 6e-7 :
-                          solver == :_strang2 ? 3e-7 :
-                          solver == :yoshida4 ? 6e-9 : 5e-7
-                ω_fit_true = 0.10105
-                r_end_true = 2.38381326640467
-                ϕ_end_true = 5.01652021288370
-                rϕ_atol = 1e-14
+                E_drift = solver == :strang2  ? 5e-9 :
+                          solver == :_strang2 ? 4e-9 :
+                          solver == :yoshida4 ? 2e-10 : 5e-7
+                r_drift = 7e-3
             else
-                E_drift = 1e-4
-                ω_fit_true = 0.0515
-                r_end_true = 2.40
-                ϕ_end_true = 2.53
-                rϕ_atol = 1e-2
+                solver == :_strang2 && continue
+                E_drift = solver in (:strang2, :yoshida4) ? 6e-5 : 5e-7
+                r_drift = 6e-3
             end
 
-            sol = propagate(xh, ψ_ofc, g, [𝛬ˣ, 𝛬ʸ]; T_max, dt, nsaves, solver); # can always pass gauge phases -- will be ignored if not needed
+            # can always pass gauge phases -- will be ignored if not needed. ~5 sec without A and 15 sec otherwise
+            sol = propagate(xh, ψ_vtx[1], g, [𝛬ˣ, 𝛬ʸ]; T_max, dt, nsaves, solver)
 
             E₀ = get_EμN(xh, sol.u[1], [g;;])[1]
             ΔE = map(sol.u) do u
@@ -511,12 +524,13 @@ end
             @test maximum(ΔE) / E₀ < E_drift
 
             rs, ϕs = get_r_ϕ(xh, sol.u; x_bound=1.5xᶜ, pad=4)
-            @test rs[end] ≈ r_end_true atol=rϕ_atol
-            @test ϕs[end] ≈ ϕ_end_true atol=rϕ_atol
+          
+            Δr = @. abs(rs - rs[1])
+            @test maximum(Δr) / rs[1] < r_drift
     
             # do a linear fit for `ϕs`
             K = [sol.t ones(length(sol.t))] \ ϕs
-            @test K[1] ≈ ω_fit_true atol=2e-4
+            @test K[1] ≈ Ω_true atol=2e-4
         end
     end
 end

@@ -431,7 +431,13 @@ function get_EμN(xh::XSpaceHamiltonian, ψ::AbstractVector{<:Number}, g::Abstra
 end
 
 
-"Apply the dimensionless angular-momentum operator 𝐿ᶻ = -i(𝑥𝜕ʸ - 𝑦𝜕ˣ) to every component of a flattened cis-basis x-space state."
+"Apply the dimensionless angular-momentum operator 𝐿ᶻ = -i(𝑥𝜕ʸ - 𝑦𝜕ˣ) to every component of a flattened cis-basis x-space state `ψ`."
+function apply_Lz(ψ::AbstractVector{T}, xh::XSpaceHamiltonian) where T <: Number
+    out = similar(ψ, T <: Real ? Complex{T} : T)
+    apply_Lz!(out, ψ, xh)
+end
+
+"Apply the dimensionless angular-momentum operator 𝐿ᶻ = -i(𝑥𝜕ʸ - 𝑦𝜕ˣ) to every component of a flattened cis-basis x-space state `ψ`."
 @views function apply_Lz!(out::AbstractVector{<:Number}, ψ::AbstractVector{<:Number}, xh::XSpaceHamiltonian)
     (;B, nc, δ, ∇, ft, buff_complex, buff_complex2, buff_complex3) = xh
     D = length(xh.L)
@@ -463,6 +469,12 @@ end
         error("`apply_Lz` not implemented in $D dimensions.")
     end
     return out
+end
+
+"Calculate the average angular momentum per particle ⟨𝐿ᶻ⟩/𝑁 for a single-component flattened state `ψ`."
+function get_Lz_1comp(ψ::AbstractVector{<:Number}, xh::XSpaceHamiltonian)
+    Lᶻψ = apply_Lz(ψ, xh)
+    return real(QuantumHamiltonians.inner_prod(ψ, Lᶻψ, xh)) / QuantumHamiltonians.norm²(ψ, xh)
 end
 
 ################ StateVector approach ################
