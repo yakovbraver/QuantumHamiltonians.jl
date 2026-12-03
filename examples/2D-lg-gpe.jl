@@ -132,14 +132,22 @@ g_3comp = Float[443 434 0
 plot_comps_2D(xs, ys, ψ₀_3comp) # check
 get_EμN(xh_3comp, vcat(vec.(ψ₀_3comp)...), g_3comp)
 
+# Generally, one must tweak the solver parameters to get convergence. Set `verbose=1` to see how linear solving proceeds.
 if a == 0.5
-    # preconditioner changes with every iteration, so FMGRES is recommened over GMRES. ν=1, abstol=1e-4: 23 s (for `xh_3comp` without Γ: 15 s). GMRES: 85 s (for `xh_3comp` without Γ: 23 s).
-    @time xs, ys, ψ_3comp_nr, μ_3comp_nr = find_stationary(xh_3comp, ψ₀_3comp, g_3comp, μ_nr[1], natoms; abstol=1e-4, ls_prec=:block_jacobi, show_trace=Val(true), ls_kwargs=(;verbose=0), ls_solver=QH.LS.KrylovJL_FGMRES)
-else # if a == 0.02 # here Ω₀ is very large and NewtonRaphson stalls. But atol ~ 5e-2 can be obtained reasonably quickly
-    @time xs, ys, ψ_3comp_nr, μ_3comp_nr = find_stationary(xh_3comp, ψ₀_3comp, g_3comp, μ_nr[1], natoms; abstol=1e-4, show_trace=Val(true), ls_kwargs=(;verbose=0, itmax=200), maxtime=60) # ν=1, a=0.02: will reach abstol ~ 5e-2. Works faster without linear preconditioner
-    # @time xs, ys, ψ_3comp_nr, μ_3comp_nr = find_stationary(xh_3comp, ψ₀_3comp, g_3comp, μ_nr[1], natoms; abstol=1e-4, show_trace=Val(true), ls_kwargs=(;verbose=0, itmax=500), ls_solver=QH.LS.KrylovJL_MINRES, maxiters=100) # useful when solving without Γ: 5 s
+    μ₀_3comp = μ_nr[1]
+    # preconditioner changes with every iteration, so FMGRES is recommened over GMRES. 23 s (for Γ₃ = 0: 15 s). GMRES: 85 s (for Γ₃ = 0: 23 s).
+    kwargs = (; abstol=1e-4, ls_prec=:block_jacobi, show_trace=Val(true), ls_kwargs=(;verbose=0), ls_solver=QH.LS.KrylovJL_FGMRES)
+else # a == 0.02
+    μ₀_3comp = 161.938821 # the solver is very sensitive to the initial guess. If using `μ_nr[1]`, the solver stalls at ~5e-2.
+    if iszero(Γ₃)
+        kwargs = (; abstol=1e-6, show_trace=Val(true), ls_kwargs=(;verbose=0, itmax=1000), ls_solver=QH.LS.KrylovJL_MINARES) # 25 s. MINARES can reach 1e-6 or even 1e-7; to go beyond one can continue with GMRES
+    else
+        kwargs = (; abstol=1e-4, show_trace=Val(true), ls_kwargs=(;verbose=0, itmax=1000), ls_solver=QH.LS.KrylovJL_GMRES) # ~3 min
+    end
 end
 
-E_3comp, μ_3comp, η_3comp = get_EμN(xh_3comp, ψ_3comp_nr, g_3comp)
+@time xs, ys, ψ_3comp_nr, μ_3comp_nr = find_stationary(xh_3comp, ψ₀_3comp, g_3comp, μ₀_3comp, natoms; kwargs...)
+
+E_3comp, μ_3comp, η_3comp = get_EμN(xh_3comp, ψ_3comp_nr, g_3comp; makereal=iszero(Γ₃))
 xs, ys, ψ_3comp = make_wavefunction(xh_3comp, ψ_3comp_nr)
 plot_comps_2D(xs, ys, ψ_3comp)
