@@ -242,7 +242,7 @@ Calculate `nev` eigenvectors and eigenvalues.
 The result is written into `xh.ε` and `xh.V`.
 """
 function diagonalize!(xh::XSpaceHamiltonian{R, T}; nev::Integer, invert::Bool=(xh.nc > 1), verbose::Bool=false,
-                      ls_solver=LS.KrylovJL_GMRES, ls_prec::Symbol=:none, ls_prec_shift::R=zero(R), ls_prec_side::Symbol=:right, ls_kwargs=(;), kwargs...) where {R, T}
+                      ls_solver=LS.KrylovJL_GMRES, ls_prec::Symbol=:none, ls_prec_shift::R=zero(R), ls_prec_side::Symbol=:left, ls_kwargs=(;), kwargs...) where {R, T}
     xh.ε, xh.V = diagonalize(xh; nev, verbose, invert, ls_solver, ls_prec, ls_prec_shift, ls_prec_side, ls_kwargs, kwargs...)
     return
 end
