@@ -199,7 +199,7 @@ Base.size(prec::PointwiseBlockJacobiPreconditioner) = (prec.nc * prec.B, prec.nc
 function PointwiseBlockJacobiPreconditioner(xh::XSpaceHamiltonian{R, T}; shift::R=zero(R)) where {R, T}
     (;nc, B, U, ∇²) = xh
     kinetic_shift = iszero(shift) ? sum(∇²) / B : shift
-    J⁻¹ = Array{T}(undef, nc, nc, B)
+    J⁻¹ = Array{T}(undef, B, nc, nc)
     block = Matrix{T}(undef, nc, nc)
 
     for ix in 1:B
@@ -209,7 +209,7 @@ function PointwiseBlockJacobiPreconditioner(xh::XSpaceHamiltonian{R, T}; shift::
         for c in 1:nc
             block[c, c] += kinetic_shift # 𝐀 is ignored; could be incorporated
         end
-        J⁻¹[:, :, ix] .= LA.inv(block)
+        J⁻¹[ix, :, :] .= LA.inv(block) # another approach could be to store factorisation objects. But applying them in `ldiv!` turns out to be ~4 times slower.
     end
 
     return PointwiseBlockJacobiPreconditioner(nc, B, J⁻¹)
@@ -220,10 +220,12 @@ end
     length(f) == nc * B || throw(DimensionMismatch("preconditioner input has length $(length(f)); expected $(nc * B)"))
     length(f′) == nc * B || throw(DimensionMismatch("preconditioner output has length $(length(f′)); expected $(nc * B)"))
 
-    for ix in 1:B
-        for c in 1:nc
-            f′[(c-1)*B+ix] = sum(J⁻¹[c, d, ix] * f[(d-1)*B+ix] for d in 1:nc)
-        end
+    # we do "f′[(c-1)*B+ix] = sum(J⁻¹[c, d, ix] * f[(d-1)*B+ix] for d in 1:nc)", and the code below is ~2x faster even with zeroing
+    F  = reshape(f,  B, nc)
+    F′ = reshape(f′, B, nc)
+    fill!(F′, 0)
+    for d in 1:nc, c in 1:nc
+        F′[:, c] .+= J⁻¹[:, c, d] .* F[:, d]
     end
     return f′
 end
