@@ -9,7 +9,6 @@ import QuantumHamiltonians as QH
 using Plots, LaTeXStrings
 plotlyjs()
 theme(:dark, size=(600, 250))
-CMAP = cgrad(:Spectral, rev=true);
 include("helpers.jl")
 
 Float = Float64 # operating type
@@ -41,8 +40,8 @@ V₀::Float = 1000
 b::Float = 17
 ρ₀::Float = 0.7
 
-ν::Int = 1 # Laguerre-Gauss winding number
-a::Float = 0.5
+ν::Int = 1 # Laguerre-Gauss winding number; the paper considers 1 and 2
+a::Float = 0.5 # length parameter; the paper considers 0.5 and 0.02
 
 ######## Linear analysis ########
 
@@ -106,12 +105,10 @@ w₀::Float64 = 2
 𝑈_3comp = [      𝑉  nothing  conj∘𝛺₁
            nothing        𝑉       𝛺₂
            nothing  nothing      𝑈₃₃]
-# Construct an XSpaceHamiltonian, which is better than PSpaceHamiltonian for GPE analysis.
-# For a = 0.02, linear solving stalls -- solution can only be found for `M=16` 
 xh_3comp = XSpaceHamiltonian([xlimits, xlimits], 𝑈_3comp; basis=:cis, M, Γ=[0, 0, Γ₃])
-@time diagonalize!(xh_3comp, nev=3, verbose=true, ls_prec=:block_jacobi, tol=1e-5, ls_kwargs=(;atol=1e-7, rtol=1e-7, verbose=1)); # a=0.5, M=64: 100 s
-@time diagonalize!(xh_3comp, nev=3, verbose=true, ls_prec=:block_jacobi, tol=1e-5, ls_kwargs=(;verbose=0), ls_prec_side=:left); # a=0.5, M=64: 30 s, agrees with right-preconditioned result above at abstol of 1e-4
+@time diagonalize!(xh_3comp; nev=3, verbose=true, ls_prec=:pointwise_block_jacobi, tol=1e-12, ls_solver=QH.LS.KrylovJL_MINRES) # 9 sec for a = 0.5 or 0.02 with `ls_prec=:pointwise_block_jacobi` (18 sec with GMRES). For a = 0.5, `:block_jacobi` also works, but for a = 0.02 linear solving proceeds ~10x slower compared to "pointiwse" prec (check with `ls_kwargs=(;verbose=1)`).
 xs, ys, ψ_3comp_linear = make_eigenfunction(xh_3comp, stateno)
+xh_3comp.ε
 plot_comps_2D(xs, ys, ψ_3comp_linear)
 
 # Alternatively, a dense matrix can be diagonalised for small M=16. (Meanwhile sparse doesn't make sense because matrix density is ~0.5.)
@@ -135,7 +132,7 @@ get_EμN(xh_3comp, vcat(vec.(ψ₀_3comp)...), g_3comp)
 # Generally, one must tweak the solver parameters to get convergence. Set `verbose=1` to see how linear solving proceeds.
 if a == 0.5
     μ₀_3comp = μ_nr[1]
-    # preconditioner changes with every iteration, so FMGRES is recommened over GMRES. 23 s (for Γ₃ = 0: 15 s). GMRES: 85 s (for Γ₃ = 0: 23 s).
+    # preconditioner changes with every iteration, so FGMRES is recommened over GMRES. FGMRES: 23 s (for Γ₃ = 0: 15 s). GMRES: 85 s (for Γ₃ = 0: 23 s).
     kwargs = (; abstol=1e-4, ls_prec=:block_jacobi, show_trace=Val(true), ls_kwargs=(;verbose=0), ls_solver=QH.LS.KrylovJL_FGMRES)
 else # a == 0.02
     μ₀_3comp = 161.938821 # the solver is very sensitive to the initial guess. If using `μ_nr[1]`, the solver stalls at ~5e-2.

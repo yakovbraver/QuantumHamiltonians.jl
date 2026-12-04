@@ -1,11 +1,12 @@
 """
 A Jacobi/block-Jacobi preconditioner for `XSpaceHamiltonian`, used for linear solving during diagonalisation.
+The preconditioner is applied in the p-space.
 In the block-Jacobi case, "blocks" refer to the component blocks of the Hamiltonian, and the preconditioner is block-diagonal both in x- and p-space.
 The p-space elements are reordered so that the preconditioner contains small `nc` × `nc` blocks. Each of them is LU-factorised and then its inverse is applied.
 `Jₚ` is then an array of LU factorization blocks.
 In the simple (non-block) case, `Jₚ` is just the diagonal of p-space Hamiltonian matrix.
 `T` is the type of the object as a linear map -- basically same as the `T` parameter of `XSpaceHamiltonian`.
-Currently 𝐴 is supported only in the cis case.
+Currently 𝐀 is supported only in the cis case.
 """
 struct JacobiPreconditioner{R, T, FourierTransformer, Jₚ_T}
     ft::FourierTransformer
@@ -180,6 +181,54 @@ end
 
 "Apply inverse of preconditioner `prec` to an x-space wave function `f` in-place."
 ldiv!(prec::JacobiPreconditioner, f::AbstractVector) = ldiv!(f, prec, f)
+
+"""
+A pointwise block-Jacobi preconditioner for `XSpaceHamiltonian`, used for linear solving during diagonalisation.
+The preconditioner is applied in x-space.
+The x-space elements are reordered so that the preconditioner contains small `nc` × `nc` blocks. Each of them is directly inverted.
+"""
+struct PointwiseBlockJacobiPreconditioner{T}
+    nc::Int
+    B::Int
+    J⁻¹::Array{T, 3} # J⁻¹[:, :, ix] = `nc` × `nc` jacobian block at a flattened coordinate `ix`
+end
+
+Base.eltype(::Type{<:PointwiseBlockJacobiPreconditioner{T}}) where T = T
+Base.size(prec::PointwiseBlockJacobiPreconditioner) = (prec.nc * prec.B, prec.nc * prec.B)
+
+function PointwiseBlockJacobiPreconditioner(xh::XSpaceHamiltonian{R, T}; shift::R=zero(R)) where {R, T}
+    (;nc, B, U, ∇²) = xh
+    kinetic_shift = iszero(shift) ? sum(∇²) / B : shift
+    J⁻¹ = Array{T}(undef, nc, nc, B)
+    block = Matrix{T}(undef, nc, nc)
+
+    for ix in 1:B
+        for c in 1:nc, d in 1:nc
+            block[c, d] = isempty(U[c, d]) ? zero(T) : U[c, d][ix]
+        end
+        for c in 1:nc
+            block[c, c] += kinetic_shift # 𝐀 is ignored; could be incorporated
+        end
+        J⁻¹[:, :, ix] .= LA.inv(block)
+    end
+
+    return PointwiseBlockJacobiPreconditioner(nc, B, J⁻¹)
+end
+
+@views function ldiv!(f′::AbstractVector, prec::PointwiseBlockJacobiPreconditioner, f::AbstractVector)
+    (;nc, B, J⁻¹) = prec
+    length(f) == nc * B || throw(DimensionMismatch("preconditioner input has length $(length(f)); expected $(nc * B)"))
+    length(f′) == nc * B || throw(DimensionMismatch("preconditioner output has length $(length(f′)); expected $(nc * B)"))
+
+    for ix in 1:B
+        for c in 1:nc
+            f′[(c-1)*B+ix] = sum(J⁻¹[c, d, ix] * f[(d-1)*B+ix] for d in 1:nc)
+        end
+    end
+    return f′
+end
+
+ldiv!(prec::PointwiseBlockJacobiPreconditioner, f::AbstractVector) = ldiv!(f, prec, f)
 
 """
 A block-Jacobi preconditioner for `XSpaceHamiltonian`, used for linear solving during GPE stationary state search using nonlinear solve.

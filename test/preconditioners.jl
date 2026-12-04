@@ -37,11 +37,6 @@ using LinearAlgebra
     # Test with no potential so that preconditioner is singular -- the automatic shift should keep the zero momentum block invertible.
     xh_zero = XSpaceHamiltonian(xlims, nothing; basis=:cis, M=4)
     @test_nowarn QuantumHamiltonians.JacobiPreconditioner(xh_zero)
-
-    # Test diagonalisation
-    # ε_plain, _ = QuantumHamiltonians.diagonalize(xh; nev=2, invert=true, tol=1e-10)
-    # ε_prec, _ = QuantumHamiltonians.diagonalize(xh; nev=2, invert=true, tol=1e-10, ls_prec=:block_jacobi)
-    # @test ε_prec ≈ ε_plain rtol=1e-8 atol=1e-10
 end
 
 @testset "Jacobi x-space preconditioner" begin
@@ -49,7 +44,7 @@ end
 
     # take constant `U` so that p-space version is block-diagonal and hence inversion can be calculated exactly
     U = [x -> 2.23  x -> 0.0;
-         x -> 0.0  x -> 4.234]
+         x -> 0.0   x -> 4.234]
     for basis in (:cis, :sin, :cos), T in (Float64, ComplexF64)
         xh = XSpaceHamiltonian(xlims, U; basis, M=(basis == :sin ? 3 : 4))
         prec = QuantumHamiltonians.JacobiPreconditioner(xh; type=:simple)

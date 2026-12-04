@@ -52,8 +52,9 @@ Base.size(lm::LinSolveLinMap) = lm.size
 function LM._unsafe_mul!(y, lm::LinSolveLinMap, x::AbstractVector)
     copy!(lm.linsolve.b, x)
     sol = LS.solve!(lm.linsolve) # `solve!` allocates up to 50 KiB :(
+    sol.retcode == LS.ReturnCode.Success ||
+        error("shift-invert linear solve failed with retcode $(sol.retcode) after $(sol.stats.niter) iterations.")
     copy!(y, sol.u)
-    # println(sol.stats) # TODO add verbose option
 end
 
 """
