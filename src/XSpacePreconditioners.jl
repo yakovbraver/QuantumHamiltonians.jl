@@ -2,17 +2,16 @@
 A Jacobi/block-Jacobi preconditioner for `XSpaceHamiltonian`, used for linear solving during diagonalisation.
 The preconditioner is applied in the p-space.
 In the block-Jacobi case, "blocks" refer to the component blocks of the Hamiltonian, and the preconditioner is block-diagonal both in x- and p-space.
-The p-space elements are reordered so that the preconditioner contains small `nc` × `nc` blocks. Each of them is LU-factorised and then its inverse is applied.
-`Jₚ` is then an array of LU factorization blocks.
+The p-space elements are reordered so that the preconditioner contains small `nc` × `nc` blocks. Each block is explicitly inverted.
 In the simple (non-block) case, `Jₚ` is just the diagonal of p-space Hamiltonian matrix.
 `T` is the type of the object as a linear map -- basically same as the `T` parameter of `XSpaceHamiltonian`.
 Currently 𝐀 is supported only in the cis case.
 """
-struct JacobiPreconditioner{R, T, FourierTransformer, Jₚ_T}
-    ft::FourierTransformer
+struct JacobiPreconditioner{R, T, N, FourierTransformer}
     nc::Int
     B::Int
-    Jₚ::Vector{Jₚ_T} # vector of scalars of type `T` in the simple case, and a vector of LU factorisation objects in the block-Jacobi case
+    Jₚ::Array{T, N} # vector of scalars of type `T` in the simple case, and a `B × nc × nc` array of inverse blocks in the block-Jacobi case
+    ft::FourierTransformer
     # buffers for applying the map, of size `nc*B`
     buff_real::Vector{R}
     buff_complex::Vector{Complex{R}}
@@ -92,11 +91,12 @@ If a given component has no 𝑈 and no 𝐴, then the diagonal element is shift
         end
     end
 
-    if type == :block # block-Jacobi: will construct nc × nc blocks for each mode
-        Jₚ = map(1:B) do j # iterate over all momenta, where `j` is the linearised momentum index
-            block = Matrix{T}(undef, nc, nc)
+    if type == :block # block-Jacobi: construct and invert nc × nc blocks for each mode
+        Jₚ = Array{T}(undef, B, nc, nc)
+        block = Matrix{T}(undef, nc, nc)
+        for j in 1:B # iterate over all momenta, where `j` is the linearised momentum index
             fill_jacobi_block!(block, xh, U_avg, A_avg, j, shifts)
-            lu!(block; check=true) # this in-place verion will alias `block` -- this is why we create new `block` at each iteration
+            Jₚ[j, :, :] .= LA.inv(block)
         end
     else # simple Jacobi: will construct the diagonal
         Jₚ = Vector{T}(undef, nc*B)
@@ -112,8 +112,7 @@ If a given component has no 𝑈 and no 𝐴, then the diagonal element is shift
         end
     end
 
-    return JacobiPreconditioner{R, T, typeof(ft), eltype(Jₚ)}(ft, nc, B, Jₚ,
-        Vector{R}(undef, nc*B), Vector{Complex{R}}(undef, nc*B), Vector{Complex{R}}(undef, nc*B))
+    return JacobiPreconditioner(nc, B, Jₚ, ft, Vector{R}(undef, nc*B), Vector{Complex{R}}(undef, nc*B), Vector{Complex{R}}(undef, nc*B))
 end
 
 "Apply inverse of preconditioner `prec` to an x-space wave function `f`."
@@ -140,30 +139,20 @@ end
         end
     end
       
-    if eltype(Jₚ) <: Number # simple Jacobi: just divide the transformed vector by the diagonal stored in `Jₚ`
+    if ndims(Jₚ) == 1 # simple Jacobi: just divide the transformed vector by the diagonal stored in `Jₚ`
          buff ./= Jₚ
          # references so that correct buffers are used for FFT
          Jₚ⁻¹fₚ = buff # p-space source
-         J⁻¹f = buff2 # x-space destination
-    else # block-Jacobi: apply the factorization object to every Fourier mode
-        if fₚ_isreal && T <: Real # both `buff` and `T` are real, so can write buff in-place. `T` indicates the underlying type of `factorization`
-            mode_buffer = similar(buff, nc) # `mode_buffer` is allocated every time. Could be a field of `prec`, but the type depends on `f`, so a real and a complex version would be needed
-            Jₚ⁻¹fₚ = buff
-        else
-            mode_buffer = Vector{Complex{R}}(undef, nc)
-            Jₚ⁻¹fₚ = buff2
+         J⁻¹f = buff2  # x-space destination
+    else # block-Jacobi: multiply every Fourier-mode vector by its stored inverse block
+        F  = reshape(buff, B, nc)
+        F′ = reshape(buff2, B, nc)
+        fill!(F′, 0)
+        for d in 1:nc, c in 1:nc
+            F′[:, c] .+= Jₚ[:, c, d] .* F[:, d]
         end
+        Jₚ⁻¹fₚ = buff2
         J⁻¹f = buff
-     
-        for j in 1:B
-            for c in 1:nc
-                mode_buffer[c] = buff[(c-1)B + j]
-            end
-            ldiv!(Jₚ[j], mode_buffer) # we would like to use `buff[j:B:end]` instead of this `mode_buffer`, but `ldiv!` does not work on noncontiguos views
-            for c in 1:nc
-                Jₚ⁻¹fₚ[(c-1)B + j] = mode_buffer[c]
-            end
-        end
     end
 
     for c in 1:nc
@@ -190,7 +179,7 @@ The x-space elements are reordered so that the preconditioner contains small `nc
 struct PointwiseBlockJacobiPreconditioner{T}
     nc::Int
     B::Int
-    J⁻¹::Array{T, 3} # J⁻¹[:, :, ix] = `nc` × `nc` jacobian block at a flattened coordinate `ix`
+    J⁻¹::Array{T, 3} # J⁻¹[ix, :, :] = `nc` × `nc` jacobian block at a flattened coordinate `ix`
 end
 
 Base.eltype(::Type{<:PointwiseBlockJacobiPreconditioner{T}}) where T = T
