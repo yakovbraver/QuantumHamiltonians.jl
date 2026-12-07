@@ -106,7 +106,7 @@ w₀::Float64 = 2
            nothing        𝑉       𝛺₂
            nothing  nothing      𝑈₃₃]
 xh_3comp = XSpaceHamiltonian([xlimits, xlimits], 𝑈_3comp; basis=:cis, M, Γ=[0, 0, Γ₃])
-@time diagonalize!(xh_3comp; nev=3, verbose=true, ls_prec=:pointwise_block_jacobi, tol=1e-12, ls_solver=QH.LS.KrylovJL_MINRES) # 9 sec for a = 0.5 or 0.02 with `ls_prec=:pointwise_block_jacobi` (18 sec with GMRES). For a = 0.5, `:block_jacobi` also works (with GMRES), but for a = 0.02 linear solving proceeds ~10x slower compared to "pointwise" prec (check with `ls_kwargs=(;verbose=1)`).
+@time diagonalize!(xh_3comp; nev=3, verbose=true, ls_prec=:pointwise, tol=1e-12, ls_solver=QH.LS.KrylovJL_MINRES) # 8.3 sec for a = 0.5 or 0.02 with `ls_prec=:pointwise` (18 sec with GMRES). For a = 0.5, `:block_jacobi` also works (with GMRES), but for a = 0.02 linear solving proceeds ~10x slower compared to "pointwise" prec (check with `ls_kwargs=(;verbose=1)`).
 xh_3comp.ε
 xs, ys, ψ_3comp_linear = make_eigenfunction(xh_3comp, stateno)
 plot_comps_2D(xs, ys, ψ_3comp_linear)

@@ -172,23 +172,23 @@ end
 ldiv!(prec::JacobiPreconditioner, f::AbstractVector) = ldiv!(f, prec, f)
 
 """
-A pointwise block-Jacobi preconditioner for `XSpaceHamiltonian`, used for linear solving during diagonalisation.
+A pointwise preconditioner for `XSpaceHamiltonian`, used for linear solving during diagonalisation.
 The preconditioner is applied in x-space.
 The x-space elements are reordered so that the preconditioner contains small `nc` × `nc` blocks. Each of them is directly inverted.
 """
-struct PointwiseBlockJacobiPreconditioner{T}
+struct PointwisePreconditioner{T}
     nc::Int
     B::Int
-    J⁻¹::Array{T, 3} # J⁻¹[ix, :, :] = `nc` × `nc` jacobian block at a flattened coordinate `ix`
+    P⁻¹::Array{T, 3} # P⁻¹[ix, :, :] = `nc` × `nc` block at a flattened coordinate `ix`
 end
 
-Base.eltype(::Type{<:PointwiseBlockJacobiPreconditioner{T}}) where T = T
-Base.size(prec::PointwiseBlockJacobiPreconditioner) = (prec.nc * prec.B, prec.nc * prec.B)
+Base.eltype(::Type{<:PointwisePreconditioner{T}}) where T = T
+Base.size(prec::PointwisePreconditioner) = (prec.nc * prec.B, prec.nc * prec.B)
 
-function PointwiseBlockJacobiPreconditioner(xh::XSpaceHamiltonian{R, T}; shift::R=zero(R)) where {R, T}
+function PointwisePreconditioner(xh::XSpaceHamiltonian{R, T}; shift::R=zero(R)) where {R, T}
     (;nc, B, U, ∇²) = xh
     kinetic_shift = iszero(shift) ? sum(∇²) / B : shift
-    J⁻¹ = Array{T}(undef, B, nc, nc)
+    P⁻¹ = Array{T}(undef, B, nc, nc)
     block = Matrix{T}(undef, nc, nc)
 
     for ix in 1:B
@@ -198,28 +198,28 @@ function PointwiseBlockJacobiPreconditioner(xh::XSpaceHamiltonian{R, T}; shift::
         for c in 1:nc
             block[c, c] += kinetic_shift # 𝐀 is ignored; could be incorporated
         end
-        J⁻¹[ix, :, :] .= LA.inv(block) # another approach could be to store factorisation objects. But applying them in `ldiv!` turns out to be ~4 times slower.
+        P⁻¹[ix, :, :] .= LA.inv(block) # another approach could be to store factorisation objects. But applying them in `ldiv!` turns out to be ~4 times slower.
     end
 
-    return PointwiseBlockJacobiPreconditioner(nc, B, J⁻¹)
+    return PointwisePreconditioner(nc, B, P⁻¹)
 end
 
-@views function ldiv!(f′::AbstractVector, prec::PointwiseBlockJacobiPreconditioner, f::AbstractVector)
-    (;nc, B, J⁻¹) = prec
+@views function ldiv!(f′::AbstractVector, prec::PointwisePreconditioner{T}, f::AbstractVector) where T
+    (;nc, B, P⁻¹) = prec
     length(f) == nc * B || throw(DimensionMismatch("preconditioner input has length $(length(f)); expected $(nc * B)"))
     length(f′) == nc * B || throw(DimensionMismatch("preconditioner output has length $(length(f′)); expected $(nc * B)"))
 
-    # we do "f′[(c-1)*B+ix] = sum(J⁻¹[c, d, ix] * f[(d-1)*B+ix] for d in 1:nc)", and the code below is ~2x faster even with zeroing
-    F  = reshape(f,  B, nc)
-    F′ = reshape(f′, B, nc)
-    fill!(F′, 0)
-    for d in 1:nc, c in 1:nc
-        F′[:, c] .+= J⁻¹[:, c, d] .* F[:, d]
+    f′ .= zero(T)
+    for d in 1:nc
+        fᵈ = f[(d-1)B+1:d*B]
+        for c in 1:nc
+            f′[(c-1)B+1:c*B] .+= P⁻¹[:, c, d] .* fᵈ
+        end
     end
     return f′
 end
 
-ldiv!(prec::PointwiseBlockJacobiPreconditioner, f::AbstractVector) = ldiv!(f, prec, f)
+ldiv!(prec::PointwisePreconditioner, f::AbstractVector) = ldiv!(f, prec, f)
 
 """
 A block-Jacobi preconditioner for `XSpaceHamiltonian`, used for linear solving during GPE stationary state search using nonlinear solve.
